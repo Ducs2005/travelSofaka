@@ -115,6 +115,7 @@ lỗi quyền (`permission-denied`) hay tài liệu không tồn tại thì th�
 npm run typecheck   # TypeScript strict — 0 lỗi
 npm run test:offline  # 21 assertion cho drain queue + merge feed + nhãn thời gian
 npm run test:cloudinary # upload ảnh thật lên Cloudinary, in ra secure_url
+npm run test:social-e2e # 7 bước end-to-end: Auth → Cloudinary → Firestore → Like → Comment → Rules
 ```
 
 ---

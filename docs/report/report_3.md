@@ -297,6 +297,22 @@ Bộ test OCR Parser & Budget của Tú (11 nhóm tình huống, 35 assertion) v
 | 3 | Upload ảnh luôn thất bại | Project chưa bật Firebase Storage → bucket không tồn tại (HTTP 404) | Đề bài quy định dùng Cloudinary: tách cổng `PostImageStorage` + adapter Cloudinary, giữ adapter Firebase Storage làm dự phòng |
 | 4 | AI không sinh lịch trình | Thiếu `EXPO_PUBLIC_GEMINI_API_KEY` trong `.env` | Bổ sung vào danh sách biến môi trường bắt buộc (mục 6.3) |
 
+### 5.6. Kiểm thử end-to-end backend trên Firebase thật (7/7 PASS)
+
+Script `scripts/test_social_e2e.mjs` (`npm run test:social-e2e`) mô phỏng chính xác chuỗi thao tác mà app thực hiện, gọi thẳng REST API của Firebase/Cloudinary để kiểm chứng cả **rules bảo mật** — thứ mà unit test không chạm tới:
+
+| # | Bước kiểm thử | Kết quả |
+|:---:|:---|:---|
+| 1 | Upload ảnh thật (190 KB) lên Cloudinary bằng unsigned preset | **200 OK** · có `secure_url` |
+| 2 | Ghi document `posts` bằng `idToken` của người dùng thật | **200 OK** |
+| 3 | Đọc lại bảng tin (`orderBy createdAt desc`) thấy bài vừa tạo | **200 OK** |
+| 4 | Thả tim — `increment likesCount` (rule ngoại lệ cho tương tác cộng đồng) | **200 OK** |
+| 5 | Bình luận vào `posts/{id}/comments` + tăng `commentsCount` | **200 OK** |
+| 6 | Mạo danh `authorUid` của người khác | **BỊ CHẶN 403** (đúng thiết kế) |
+| 7 | Dọn dẹp document test | **200 OK** |
+
+Kết quả này chứng minh luồng `SOC-03` chạy đúng trên hạ tầng thật: ảnh lên CDN, document lên Firestore, like/comment hoạt động và rules không bị mở quá mức.
+
 ---
 
 ## 6. BẢO MẬT VÀ CẤU HÌNH TRIỂN KHAI
