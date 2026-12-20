@@ -19,3 +19,10 @@ web-build/
 .env.development.local
 .env.test.local
 .env.production.local
+
+# OCR cache
+*.traineddata
+
+
+# Báo cáo dạng .docx (sinh ra từ .md, không commit)
+docs/report/*.docx

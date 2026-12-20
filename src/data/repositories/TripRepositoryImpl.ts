@@ -2,12 +2,18 @@ import { ITripRepository } from '@/domain/repositories/trip_repository';
 import { TripPlan } from '@/domain/entities/trip';
 import { Activity } from '@/domain/entities/activity';
 import { TripLocalDataSource } from '../datasources/local/sqlite/TripLocalDataSource';
+import { SyncQueueLocalDataSource } from '../datasources/local/sqlite/SyncQueueLocalDataSource';
 import { TripRemoteDataSource } from '../datasources/remote/firestore/TripRemoteDataSource';
+import { isConnectivityError } from '../datasources/remote/firestore/firestoreError';
+import { generateGeminiItinerary } from '../datasources/remote/ai/gemini_itinerary';
 
 const remote = new TripRemoteDataSource();
 
 export class TripRepositoryImpl implements ITripRepository {
-  constructor(private readonly localDataSource: TripLocalDataSource = new TripLocalDataSource()) {}
+  constructor(
+    private readonly localDataSource: TripLocalDataSource = new TripLocalDataSource(),
+    private readonly syncQueue: SyncQueueLocalDataSource = new SyncQueueLocalDataSource()
+  ) {}
 
   async getActiveTrip(): Promise<TripPlan | null> {
     // Thử lấy từ local trước (offline-first)
@@ -88,7 +94,7 @@ export class TripRepositoryImpl implements ITripRepository {
       const created = await remote.createTrip(tripData);
       await this.localDataSource.saveTrip(created);
       return created;
-    } catch (_e) {
+    } catch (error) {
       // Offline: tạo local trước
       const newTrip: TripPlan = {
         ...tripData,
@@ -97,6 +103,11 @@ export class TripRepositoryImpl implements ITripRepository {
         isSynced: false,
       };
       await this.localDataSource.saveTrip(newTrip);
+
+      // OFF-03: xếp vào sync_queue để Sync Engine đẩy lên Firestore khi có mạng lại
+      if (isConnectivityError(error)) {
+        await this.syncQueue.enqueue('trips', 'INSERT', newTrip);
+      }
       return newTrip;
     }
   }
@@ -104,45 +115,35 @@ export class TripRepositoryImpl implements ITripRepository {
   async generateAIItinerary(
     destination: string,
     days: number,
-    _budget: number,
-    _preferences?: string
+    budget: number,
+    preferences?: string
   ): Promise<Activity[]> {
-    const generated: Activity[] = [];
-    for (let day = 1; day <= days; day++) {
-      generated.push(
-        {
-          id: `ai_act_${day}_1`,
-          tripId: 'temp_trip',
-          dayIndex: day,
-          time: '08:30 AM',
-          title: `Breakfast & Coffee at ${destination}`,
-          locationName: destination,
-          estimatedCost: 75000,
-        },
-        {
-          id: `ai_act_${day}_2`,
-          tripId: 'temp_trip',
-          dayIndex: day,
-          time: '02:00 PM',
-          title: `Sightseeing & Exploration Day ${day}`,
-          locationName: destination,
-          estimatedCost: 200000,
-        }
-      );
+    return generateGeminiItinerary(destination, days, budget, preferences ?? '');
+  }
+
+  async saveTrip(trip: TripPlan): Promise<TripPlan> {
+    try {
+      const syncedTrip = { ...trip, isSynced: true };
+      await remote.upsertTrip(syncedTrip);
+      await this.localDataSource.saveTrip(syncedTrip);
+      return syncedTrip;
+    } catch (error) {
+      const localTrip = { ...trip, isSynced: false };
+      await this.localDataSource.saveTrip(localTrip);
+
+      // OFF-03: xếp bản cập nhật chuyến đi vào sync_queue (Last-Write-Wins theo createdAt)
+      if (isConnectivityError(error)) {
+        await this.syncQueue.enqueue('trips', 'UPDATE', localTrip);
+      }
+      return localTrip;
     }
-    return generated;
   }
 
   async saveActivities(tripId: string, activities: Activity[]): Promise<void> {
-    try {
-      await remote.saveActivities(tripId, activities);
-    } catch (_e) {
-      // offline: update local
-    }
     const trip = await this.getActiveTrip();
     if (trip && trip.id === tripId) {
       trip.activities = [...trip.activities, ...activities];
-      await this.localDataSource.saveTrip(trip);
+      await this.saveTrip(trip);
     }
   }
 }
