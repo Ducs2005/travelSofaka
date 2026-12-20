@@ -1,3 +1,4 @@
+import { MAX_RETRY_COUNT } from '../../sync/drainSyncQueue';
 import { getDatabase } from './database';
 import { SyncAction, SyncQueueItem, SyncTableName } from '@/domain/entities/sync';
 
@@ -36,10 +37,18 @@ export class SyncQueueLocalDataSource {
   }
 
   async getPending(limitCount: number = 50): Promise<SyncQueueItem[]> {
+    return this.selectQueue(false, limitCount);
+  }
+
+  getPaused(): Promise<SyncQueueItem[]> {
+    return this.selectQueue(true, -1);
+  }
+
+  private async selectQueue(paused: boolean, limitCount: number) {
     const db = await getDatabase();
     const rows = await db.getAllAsync<SyncQueueRow>(
-      'SELECT * FROM sync_queue ORDER BY created_at ASC LIMIT ?',
-      [limitCount]
+      `SELECT * FROM sync_queue WHERE retry_count ${paused ? '>=' : '<'} ? ORDER BY created_at, rowid LIMIT ?`,
+      [MAX_RETRY_COUNT, limitCount]
     );
     return rows.map((row) => ({
       id: row.id,
@@ -63,7 +72,20 @@ export class SyncQueueLocalDataSource {
 
   async countPending(): Promise<number> {
     const db = await getDatabase();
-    const row = await db.getFirstAsync<{ total: number }>('SELECT COUNT(*) AS total FROM sync_queue');
+    const row = await db.getFirstAsync<{ total: number }>(
+      'SELECT COUNT(*) AS total FROM sync_queue WHERE retry_count < ?', [MAX_RETRY_COUNT]
+    );
     return row?.total ?? 0;
+  }
+
+  async getCounts() {
+    const db = await getDatabase();
+    const row = await db.getFirstAsync<{ pendingCount: number; pausedCount: number }>(
+      `SELECT COUNT(CASE WHEN retry_count < ? THEN 1 END) AS pendingCount,
+              COUNT(CASE WHEN retry_count >= ? THEN 1 END) AS pausedCount
+       FROM sync_queue`,
+      [MAX_RETRY_COUNT, MAX_RETRY_COUNT]
+    );
+    return row ?? { pendingCount: 0, pausedCount: 0 };
   }
 }

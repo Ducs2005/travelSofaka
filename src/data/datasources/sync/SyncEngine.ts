@@ -27,10 +27,10 @@ export type SyncListener = (result: SyncResult) => void;
 const defaultNetworkMonitor: NetworkMonitor = {
   fetch: async () => {
     const state = await NetInfo.fetch();
-    return { isConnected: state.isConnected };
+    return { isConnected: state.isInternetReachable === false ? false : state.isConnected };
   },
   addEventListener: (listener) =>
-    NetInfo.addEventListener((state) => listener({ isConnected: state.isConnected })),
+    NetInfo.addEventListener((state) => listener({ isConnected: state.isInternetReachable === false ? false : state.isConnected })),
 };
 
 /**
@@ -39,7 +39,25 @@ const defaultNetworkMonitor: NetworkMonitor = {
  * createdAt), sau đó đánh dấu is_synced = 1 trong SQLite.
  */
 export class SyncEngine implements ISyncEngine {
-  private online = true;
+  private online = false;
+  private readonly statusListeners = new Set<() => void>();
+
+  subscribeStatus(listener: () => void): () => void {
+    this.statusListeners.add(listener);
+    return () => { this.statusListeners.delete(listener); };
+  }
+
+  getStatus() {
+    return { isOnline: this.online, isSyncing: this.isSyncing };
+  }
+
+  getCounts() {
+    return this.queue.getCounts();
+  }
+
+  private notifyStatus() {
+    this.statusListeners.forEach(listener => listener());
+  }
   private isSyncing = false;
   private stopNetworkListener: (() => void) | null = null;
   private readonly listeners = new Set<SyncListener>();
@@ -69,44 +87,54 @@ export class SyncEngine implements ISyncEngine {
   start(): () => void {
     if (this.stopNetworkListener) return this.stopNetworkListener;
 
-    this.network
-      .fetch()
-      .then((state) => {
-        this.online = state.isConnected !== false;
-        // Mở app khi đã có mạng: đẩy ngay các thay đổi còn tồn đọng từ phiên trước
-        if (this.online) void this.syncNow();
-      })
-      .catch(() => undefined);
-
-    const unsubscribe = this.network.addEventListener((state) => {
+    let receivedEvent = false;
+    const update = (state: { isConnected: boolean | null }) => {
       const wasOffline = !this.online;
-      this.online = state.isConnected !== false;
-      // Chỉ đồng bộ khi vừa chuyển từ offline sang online
+      this.online = state.isConnected === true;
+      this.notifyStatus();
       if (this.online && wasOffline) {
-        void this.syncNow();
+        void this.syncNow().catch(error => console.warn('Không thể đọc hàng đợi', error));
       }
+    };
+    const unsubscribe = this.network.addEventListener(state => {
+      receivedEvent = true;
+      update(state);
     });
+    void this.network.fetch().then(state => {
+      if (!receivedEvent) update(state);
+    }).catch(() => undefined);
 
     this.stopNetworkListener = () => {
+      receivedEvent = true;
+      this.online = false;
       unsubscribe();
       this.stopNetworkListener = null;
     };
     return this.stopNetworkListener;
   }
 
-  async syncNow(): Promise<SyncResult> {
-    const remaining = await this.queue.countPending();
-    // Đang ngoại tuyến: không thử để tránh tiêu hao retry_count vô ích
-    if (!this.online) return { pushed: 0, failed: 0, remaining };
-    if (this.isSyncing) return { pushed: 0, failed: 0, remaining };
+  syncNow(): Promise<SyncResult> {
+    return this.run(false);
+  }
 
+  retryPaused(): Promise<SyncResult> {
+    return this.run(true);
+  }
+
+  private async run(paused: boolean): Promise<SyncResult> {
+    if (!this.online || this.isSyncing) {
+      return { pushed: 0, failed: 0, remaining: await this.queue.countPending() };
+    }
     this.isSyncing = true;
     try {
-      const result = await drainSyncQueue(this.queue, (item) => this.pushItem(item));
+      this.notifyStatus();
+      const items = paused ? await this.queue.getPaused() : await this.queue.getPending();
+      const result = await drainSyncQueue(this.queue, item => this.pushItem(item), items, () => this.online);
       this.listeners.forEach((listener) => listener(result));
       return result;
     } finally {
       this.isSyncing = false;
+      this.notifyStatus();
     }
   }
 
@@ -126,7 +154,7 @@ export class SyncEngine implements ISyncEngine {
           await this.markRowSynced('expenses', payload.id);
           return;
         default:
-          return;
+          throw new Error('Bảng đồng bộ không hợp lệ');
       }
     } catch (error) {
       console.warn(`[SyncEngine] Đồng bộ thất bại (${item.tableName}/${item.action}):`, error);
@@ -146,7 +174,8 @@ export class SyncEngine implements ISyncEngine {
       ? await this.storage.uploadPostImage(post.localImageUri, post.authorUid)
       : post.imageUrl;
 
-    await this.postRemote.upsertPost({ ...post, imageUrl, isSynced: true });
+    const { localImageUri, ...remotePost } = post;
+    await this.postRemote.upsertPost({ ...remotePost, imageUrl, isSynced: true });
     await this.postLocal.markSynced(post.id);
   }
 

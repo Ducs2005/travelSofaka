@@ -48,6 +48,8 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
     commentsByPost,
     likedPostIds,
     pendingCount,
+    pausedCount,
+    isSyncing,
     isOnline,
     isLoading,
     isRefreshing,
@@ -70,13 +72,13 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
     void loadFeed({ silent: true });
   }, [loadFeed]);
 
-  const handleSyncNow = useCallback(async () => {
-    const result = await syncPending();
+  const handleSyncNow = useCallback(async (paused: boolean) => {
+    const result = await syncPending(paused);
+    if (!result) return;
     Alert.alert(
       'Đồng bộ dữ liệu',
-      result.pushed > 0
-        ? `Đã đẩy ${result.pushed} mục lên Firebase Firestore.`
-        : 'Chưa có mục nào đồng bộ được. Kiểm tra kết nối mạng và thử lại.'
+      `Đã gửi ${result.pushed} mục.` +
+        (result.failed ? ` Còn ${result.failed} mục gửi lỗi, dữ liệu vẫn được giữ trên máy.` : '')
     );
   }, [syncPending]);
 
@@ -128,7 +130,8 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
           {(!isOnline || pendingCount > 0) && (
             <TouchableOpacity
               style={styles.syncBanner}
-              onPress={handleSyncNow}
+              disabled={!isOnline || isSyncing || !pendingCount}
+              onPress={() => void handleSyncNow(false)}
               activeOpacity={0.85}
             >
               <View style={styles.syncDot} />
@@ -137,7 +140,21 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
                   ? `${pendingCount} mục chờ đồng bộ lên Firestore`
                   : `Ngoại tuyến • ${pendingCount} mục đang chờ`}
               </Text>
-              <Text style={styles.syncAction}>Đồng bộ ↻</Text>
+              {isOnline && <Text style={styles.syncAction}>{isSyncing ? 'Đang gửi…' : 'Đồng bộ ↻'}</Text>}
+            </TouchableOpacity>
+          )}
+
+          {pausedCount > 0 && (
+            <TouchableOpacity
+              style={[styles.syncBanner, { marginTop: 6 }]}
+              accessibilityRole="button"
+              disabled={!isOnline || isSyncing}
+              onPress={() => void handleSyncNow(true)}
+            >
+              <Text style={styles.syncText}>{pausedCount} mục tạm dừng sau 5 lần lỗi</Text>
+              <Text style={styles.syncAction}>
+                {!isOnline ? 'Cần kết nối mạng' : isSyncing ? 'Đang gửi…' : 'Thử lại'}
+              </Text>
             </TouchableOpacity>
           )}
 
