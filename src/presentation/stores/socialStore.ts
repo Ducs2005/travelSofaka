@@ -45,6 +45,8 @@ interface SocialState {
   commentsByPost: Record<string, PostComment[]>;
   likedPostIds: string[];
   pendingCount: number;
+  pausedCount: number;
+  isSyncing: boolean;
   isOnline: boolean;
   isLoading: boolean;
   isRefreshing: boolean;
@@ -56,7 +58,7 @@ interface SocialState {
   toggleLike: (postId: string) => Promise<void>;
   loadComments: (postId: string) => Promise<void>;
   addComment: (postId: string, body: string) => Promise<void>;
-  syncPending: () => Promise<SyncResult>;
+  syncPending: (paused?: boolean) => Promise<SyncResult | undefined>;
   refreshPendingCount: () => Promise<void>;
   clearError: () => void;
 }
@@ -66,7 +68,8 @@ export const useSocialStore = create<SocialState>((set, get) => ({
   commentsByPost: {},
   likedPostIds: [],
   pendingCount: 0,
-  isOnline: true,
+  pausedCount: 0,
+  ...syncEngine.getStatus(),
   isLoading: false,
   isRefreshing: false,
   isPublishing: false,
@@ -76,14 +79,10 @@ export const useSocialStore = create<SocialState>((set, get) => ({
     const silent = options?.silent === true;
     set(silent ? { isRefreshing: true } : { isLoading: true, error: null });
     try {
-      const [posts, pendingCount] = await Promise.all([
-        getFeedPosts.execute(),
-        postRepository.countPendingPosts(),
-      ]);
+      void get().refreshPendingCount();
+      const posts = await getFeedPosts.execute();
       set({
         posts,
-        pendingCount,
-        isOnline: syncEngine.isOnline(),
         isLoading: false,
         isRefreshing: false,
       });
@@ -183,27 +182,31 @@ export const useSocialStore = create<SocialState>((set, get) => ({
     }
   },
 
-  syncPending: async () => {
-    const result = await syncEngine.syncNow();
-    set({ pendingCount: result.remaining, isOnline: syncEngine.isOnline() });
-    if (result.pushed > 0) {
-      await get().loadFeed({ silent: true });
+  syncPending: async (paused = false) => {
+    if (!get().isOnline || get().isSyncing) return;
+    try {
+      return await (paused ? syncEngine.retryPaused() : syncEngine.syncNow());
+    } catch {
+      set({ error: 'Không thể đồng bộ. Vui lòng thử lại.' });
     }
-    return result;
   },
 
   refreshPendingCount: async () => {
-    const pendingCount = await postRepository.countPendingPosts();
-    set({ pendingCount });
+    try {
+      set(await syncEngine.getCounts());
+    } catch {
+      set({ error: 'Không đọc được hàng đợi đồng bộ.' });
+    }
   },
 
   clearError: () => set({ error: null }),
 }));
 
 // Sync Engine báo kết quả mỗi lượt đồng bộ (kể cả khi tự động chạy lúc có mạng trở lại)
+syncEngine.subscribeStatus(() => useSocialStore.setState(syncEngine.getStatus()));
+
 syncEngine.subscribe((result) => {
-  useSocialStore.setState({ pendingCount: result.remaining });
-  if (result.pushed > 0) {
-    void useSocialStore.getState().loadFeed({ silent: true });
-  }
+  const store = useSocialStore.getState();
+  if (result.pushed > 0) void store.loadFeed({ silent: true });
+  else void store.refreshPendingCount();
 });

@@ -4,6 +4,8 @@ import { SyncAction, SyncQueueItem, SyncResult, SyncTableName } from '../entitie
 export interface ISyncQueueRepository {
   enqueue(tableName: SyncTableName, action: SyncAction, payload: object): Promise<SyncQueueItem>;
   getPending(limit?: number): Promise<SyncQueueItem[]>;
+  getPaused(): Promise<SyncQueueItem[]>;
+  getCounts(): Promise<{ pendingCount: number; pausedCount: number }>;
   remove(id: string): Promise<void>;
   incrementRetry(id: string): Promise<void>;
   countPending(): Promise<number>;
@@ -14,5 +16,6 @@ export interface ISyncEngine {
   start(): () => void;
   /** Chạy đồng bộ ngay (dùng cho nút "Đồng bộ" hoặc khi mở app) */
   syncNow(): Promise<SyncResult>;
+  retryPaused(): Promise<SyncResult>;
   isOnline(): boolean;
 }
