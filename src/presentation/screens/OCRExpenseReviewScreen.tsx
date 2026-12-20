@@ -1,3 +1,5 @@
+import { splitBill } from '@/domain/usecases/expense/CalculateBudgetUseCase';
+import { categories, money } from './TripOverview';
 import { useAppNavigation } from '../navigation/NavigationContext';
 import { useTripStore } from '../stores/tripStore';
 import { useAuthStore } from '../stores/authStore';
@@ -16,13 +18,6 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { palette, typography, radii, spacing, shadows } from '@/core/theme';
 import { BottomNavBar, BottomNavTab } from '@/presentation/components/common/BottomNavBar';
-import {
-  CoffeeIcon,
-  HomeIcon,
-  MotorbikeIcon,
-  TicketIcon,
-  ReceiptIcon,
-} from '@/presentation/components/common/MonochromeIcons';
 import { useExpenseStore } from '@/presentation/stores/expenseStore';
 import { OCRScanResult } from '@/domain/repositories/expense_repository';
 import { ExpenseCategory } from '@/domain/entities/expense';
@@ -41,6 +36,8 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
   onNavTabPress,
 }) => {
   const { params, goBack } = useAppNavigation();
+  const editId: string | undefined = params.editId;
+  const original = useExpenseStore(state => state.expenses.find(e => e.id === editId));
   const manual = params.manual === true;
   const insets = useSafeAreaInsets();
   const topInset = Math.max(insets.top, Platform.OS === 'ios' ? 44 : 20);
@@ -51,7 +48,9 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
   const [originalId] = useState(scanTripId);
   const saving = React.useRef(false);
 
-  const scanData = initialScanResult || latestOCRResult || {
+  const scanData: OCRScanResult = original ? {
+    ...original, imageUri: original.receiptImageUrl, confidence: 0,
+  } : initialScanResult || latestOCRResult || {
     merchantName: '',
     date: '',
     amount: 0,
@@ -69,7 +68,7 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
     scanData.category || 'FOOD'
   );
   const allFriends = activeTrip?.joinedMemberUids ?? [];
-  const [selectedFriends, setSelectedFriends] = useState<string[]>(allFriends);
+  const [selectedFriends, setSelectedFriends] = useState<string[]>(original?.splitMemberUids.filter(id => allFriends.includes(id)) ?? allFriends);
   const [showRawText, setShowRawText] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -97,9 +96,11 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
 
   const numericAmount = parseInt(amountStr.replace(/[^\d]/g, ''), 10) || 0;
 
+  const shares = splitBill(numericAmount, selectedFriends);
+
   const handleSave = async () => {
     if (saving.current) return;
-    if (!originalId || originalId !== scanTripId || originalId !== activeTrip?.id || !selectedFriends.length) {
+    if ((editId && !original) || !originalId || originalId !== scanTripId || originalId !== activeTrip?.id || !selectedFriends.length) {
       Alert.alert('Chọn lại chuyến đi', 'Hãy mở chuyến cần lưu và quét lại hóa đơn.');
       return;
     }
@@ -129,13 +130,11 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
         isFromOCR: !manual && !!scanData.rawText,
         splitMemberUids: selectedFriends,
         ...(scanData.imageUri?.startsWith('https://') ? { receiptImageUrl: scanData.imageUri } : {}),
-      });
+      }, editId);
 
       Alert.alert(
         'Đã lưu thành công! 🎉',
-        `Khoản chi "${merchantName}" (${numericAmount.toLocaleString()} VND) đã được ghi nhận vào chuyến đi.\nMỗi bạn chi trả: ${Math.round(
-          numericAmount / selectedFriends.length
-        ).toLocaleString()} VND.`,
+        `Khoản chi "${merchantName}" (${numericAmount.toLocaleString()} VND) đã được ghi nhận vào chuyến đi. Chia cho ${selectedFriends.length} người.`,
         [
           {
             text: 'OK',
@@ -167,7 +166,7 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
             <Text style={styles.retakeText}>{manual ? '← Quay lại' : '← Quét lại'}</Text>
           </TouchableOpacity>
 
-          <Text style={styles.screenTitle}>{manual ? 'Thêm chi phí' : 'Kiểm tra hóa đơn'}</Text>
+          <Text style={styles.screenTitle}>{editId ? 'Sửa khoản chi' : manual ? 'Thêm chi phí' : 'Kiểm tra hóa đơn'}</Text>
 
           {!manual && <View style={styles.verifiedBadgeRow}>
             <Text style={styles.verifiedText}>OCR</Text>
@@ -201,7 +200,7 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
           <View style={styles.formCard}>
             {/* MERCHANT NAME */}
             <View style={styles.fieldBlock}>
-              <Text style={styles.fieldLabel}>MERCHANT NAME</Text>
+              <Text style={styles.fieldLabel}>TÊN KHOẢN CHI</Text>
               <TextInput
                 style={styles.inputBoxBold}
                 value={merchantName}
@@ -214,7 +213,7 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
             {/* DATE & AMOUNT (2 COLUMNS) */}
             <View style={styles.twoColRow}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.fieldLabel}>DATE</Text>
+                <Text style={styles.fieldLabel}>NGÀY</Text>
                 <TextInput
                   style={styles.inputBox}
                   value={date}
@@ -225,7 +224,7 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
               </View>
 
               <View style={{ flex: 1 }}>
-                <Text style={styles.fieldLabel}>AMOUNT</Text>
+                <Text style={styles.fieldLabel}>SỐ TIỀN</Text>
                 <TextInput
                   style={[styles.inputBox, styles.amountInputHighlight]}
                   value={amountStr}
@@ -239,44 +238,23 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
 
             {/* EXPENSE CATEGORY DROPDOWN */}
             <View style={styles.fieldBlock}>
-              <Text style={styles.fieldLabel}>EXPENSE CATEGORY</Text>
-              <TouchableOpacity
-                style={styles.dropdownBox}
-                onPress={() => {
-                  const catList: ExpenseCategory[] = [
-                    'FOOD',
-                    'HOMESTAY',
-                    'TRANSPORT',
-                    'ENTERTAINMENT',
-                    'OTHER',
-                  ];
-                  const currentIdx = catList.indexOf(category);
-                  const nextCat = catList[(currentIdx + 1) % catList.length];
-                  setCategory(nextCat);
-                }}
-                activeOpacity={0.8}
-              >
-                <View style={styles.dropdownInnerRow}>
-                  {category === 'FOOD' && <CoffeeIcon size={16} color="#0D9488" />}
-                  {category === 'HOMESTAY' && <HomeIcon size={16} color="#0D9488" />}
-                  {category === 'TRANSPORT' && <MotorbikeIcon size={16} color="#0D9488" />}
-                  {category === 'ENTERTAINMENT' && <TicketIcon size={16} color="#0D9488" />}
-                  {category === 'OTHER' && <ReceiptIcon size={16} color="#0D9488" />}
-                  <Text style={styles.dropdownText}>
-                    {category === 'FOOD' && 'Food & Drink'}
-                    {category === 'HOMESTAY' && 'Homestay & Hotel'}
-                    {category === 'TRANSPORT' && 'Transport'}
-                    {category === 'ENTERTAINMENT' && 'Entertainment'}
-                    {category === 'OTHER' && 'Other'}
-                  </Text>
-                  <Text style={styles.dropdownArrow}>▾</Text>
-                </View>
-              </TouchableOpacity>
+              <Text style={styles.fieldLabel}>DANH MỤC</Text>
+              <View style={styles.splitChipsRow}>
+                {(Object.keys(categories) as ExpenseCategory[]).map(key => (
+                  <TouchableOpacity key={key} onPress={() => setCategory(key)}
+                    accessibilityState={{ selected: key === category }}
+                    style={[styles.splitChip, key === category ? styles.splitChipActive : styles.splitChipInactive]}>
+                    <Text style={[styles.splitChipText, key === category ? styles.splitChipTextActive : styles.splitChipTextInactive]}>
+                      {categories[key]}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
             </View>
 
             {/* SPLIT WITH FRIENDS */}
             <View style={styles.fieldBlock}>
-              <Text style={styles.fieldLabel}>SPLIT WITH FRIENDS</Text>
+              <Text style={styles.fieldLabel}>CHIA ĐỀU CHO</Text>
               <View style={styles.splitChipsRow}>
                 {allFriends.map((friend) => {
                   const isChecked = selectedFriends.includes(friend);
@@ -299,6 +277,7 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
                         ]}
                       >
                         {isChecked ? '✓ ' : '+ '}{friend === user?.uid ? 'Bạn' : friend}
+                        {isChecked && numericAmount > 0 ? ' · ' + money(shares[friend]) : ''}
                       </Text>
                     </TouchableOpacity>
                   );
@@ -485,29 +464,6 @@ const styles = StyleSheet.create({
     color: '#0D9488',
     fontWeight: '800',
   },
-  dropdownBox: {
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-  },
-  dropdownInnerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  dropdownText: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: '#1E293B',
-  },
-  dropdownArrow: {
-    color: '#64748B',
-    fontSize: 13,
-    marginLeft: 'auto',
-  },
   splitChipsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -515,6 +471,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   splitChip: {
+    maxWidth: '100%',
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: 20,

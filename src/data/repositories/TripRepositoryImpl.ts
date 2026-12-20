@@ -37,7 +37,10 @@ export class TripRepositoryImpl implements ITripRepository {
       await writeTransaction(async tx => {
         for (const trip of trips) {
           // Never replace a newer local edit with a late response.
-          if (await tx.getFirstAsync('SELECT id FROM trips WHERE id = ?', [trip.id])) continue;
+          if (await tx.getFirstAsync(
+            "SELECT id FROM trips WHERE id = ? UNION SELECT id FROM deleted_items WHERE kind='trips' AND id = ?",
+            [trip.id, trip.id]
+          )) continue;
           await this.localDataSource.saveTrip({ ...trip, isSynced: true }, tx);
         }
       });
@@ -75,8 +78,26 @@ export class TripRepositoryImpl implements ITripRepository {
       await this.localDataSource.select(uid, trip.id, tx);
       await this.syncQueue.enqueue('trips', 'UPDATE', local, tx);
     });
-    void syncEngine.syncNow().catch(console.warn);
+    void syncEngine.syncNow(true).catch(console.warn);
     return local;
+  }
+
+  async deleteTrip(id: string, nextId?: string) {
+    const uid = auth.currentUser?.uid;
+    if (!uid) throw Error('Hãy đăng nhập lại.');
+    await writeTransaction(async tx => {
+      const owned = await tx.getFirstAsync('SELECT id FROM trips WHERE id = ? AND creator_uid = ?', [id, uid]);
+      if (!owned) throw Error('Chỉ chủ chuyến mới được xóa.');
+      await tx.runAsync("INSERT INTO deleted_items VALUES ('trips', ?)", [id]);
+      await tx.runAsync("DELETE FROM sync_queue WHERE table_name='expenses' AND json_extract(payload_json, '$.tripId')=?", [id]);
+      await tx.runAsync('DELETE FROM expenses WHERE trip_id = ?', [id]);
+      await tx.runAsync('DELETE FROM activities WHERE trip_id = ?', [id]);
+      await tx.runAsync('DELETE FROM trip_selection WHERE trip_id = ?', [id]);
+      await tx.runAsync('DELETE FROM trips WHERE id = ?', [id]);
+      if (nextId) await this.localDataSource.select(uid, nextId, tx);
+      await this.syncQueue.enqueue('trips', 'DELETE', { id, creatorUid: uid }, tx);
+    });
+    void syncEngine.syncNow(true).catch(console.warn);
   }
 
   async saveActivities(tripId: string, activities: Activity[]): Promise<void> {

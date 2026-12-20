@@ -31,9 +31,9 @@ export interface ExpenseState {
 
   // Actions
   addExpense: (
-    expense: Omit<ExpenseItem, 'id' | 'createdAt' | 'isSynced'> | ExpenseItem
+    expense: Omit<ExpenseItem, 'id' | 'createdAt' | 'isSynced'> | ExpenseItem, editId?: string
   ) => Promise<ExpenseItem>;
-  deleteExpense: (id: string) => void;
+  deleteExpense: (id: string) => Promise<void>;
   setBudget: (budget: number) => void;
   setExpenses: (expenses: ExpenseItem[]) => void;
   scanReceipt: (imageUri: string, base64Data?: string) => Promise<OCRScanResult>;
@@ -56,6 +56,7 @@ function validDate(value: string) {
 }
 
 let generation = 0;
+let revision = 0;
 const initialSummary = calculateBudgetUseCase.execute(0, []);
 
 export const useExpenseStore = create<ExpenseState>((set, get) => ({
@@ -89,8 +90,10 @@ export const useExpenseStore = create<ExpenseState>((set, get) => ({
       if (token !== generation) return;
       get().setExpenses(cached);
       set({ isLoading: false });
-      const items = await expenseRepository.getExpensesByTrip(trip.id);
-      if (token !== generation) return;
+      const snapshot = revision;
+      const isCurrent = () => token === generation && revision === snapshot;
+      const items = await expenseRepository.getExpensesByTrip(trip.id, isCurrent);
+      if (!isCurrent()) return;
       const ids = new Set(items.map(item => item.id));
       get().setExpenses([...get().expenses.filter(item => !ids.has(item.id)), ...items]);
     } catch {
@@ -98,19 +101,29 @@ export const useExpenseStore = create<ExpenseState>((set, get) => ({
     }
   },
 
-  addExpense: async input => {
+  addExpense: async (input, editId) => {
     const { tripId, isSaving, isLoading, scanTripId } = get();
     if (!tripId || input.tripId !== tripId || (input.isFromOCR && scanTripId !== tripId))
       throw Error('Chuyến đi đã thay đổi. Hãy chọn và quét lại.');
     if (isSaving || isLoading) throw Error('Đang xử lý chi phí.');
     if (!Number.isSafeInteger(input.amount) || input.amount <= 0 || !validDate(input.date.trim()))
       throw Error('Kiểm tra số tiền và ngày hóa đơn.');
+    const original = get().expenses.find(item => item.id === editId);
+    if (editId && (!original || original.tripId !== tripId)) throw Error('Khoản chi đã thay đổi.');
+    if (!input.merchantName.trim() || new Set(input.splitMemberUids).size !== input.splitMemberUids.length)
+      throw Error('Kiểm tra tên và danh sách thành viên.');
     if (!input.splitMemberUids.length || input.splitMemberUids.some(uid => !get().activeFriends.includes(uid)))
       throw Error('Chọn thành viên thuộc chuyến đi.');
     const token = generation;
+    revision++;
     set({ isSaving: true });
     try {
-      const item = await expenseRepository.addExpense(input);
+      const item = original
+        ? await expenseRepository.updateExpense({
+            ...original, merchantName: input.merchantName.trim(), amount: input.amount,
+            category: input.category, date: input.date, splitMemberUids: input.splitMemberUids,
+          })
+        : await expenseRepository.addExpense(input);
       if (token === generation) {
         get().setExpenses([item, ...get().expenses.filter(e => e.id !== item.id)]);
         set({ latestOCRResult: null, scanTripId: null });
@@ -121,18 +134,19 @@ export const useExpenseStore = create<ExpenseState>((set, get) => ({
     }
   },
 
-  deleteExpense: (id: string) => {
-    const updatedExpenses = get().expenses.filter((e) => e.id !== id);
-    const summary = calculateBudgetUseCase.execute(get().totalBudget, updatedExpenses);
-
-    set({
-      expenses: updatedExpenses,
-      totalSpent: summary.totalSpent,
-      remainingBudget: summary.remainingBudget,
-      budgetUsagePercentage: summary.usagePercentage,
-      budgetStatus: summary.status,
-      budgetStatusColor: summary.statusColor,
-    });
+  deleteExpense: async id => {
+    const { tripId, expenses, isLoading, isSaving } = get();
+    if (!tripId || isLoading || isSaving || !expenses.some(e => e.id === id && e.tripId === tripId))
+      throw Error('Không thể xóa khoản chi này.');
+    const token = generation;
+    revision++;
+    set({ isSaving: true });
+    try {
+      await expenseRepository.deleteExpense(id, tripId);
+      if (token === generation) get().setExpenses(get().expenses.filter(e => e.id !== id));
+    } finally {
+      if (token === generation) set({ isSaving: false });
+    }
   },
 
   setBudget: (newBudget: number) => {

@@ -59,6 +59,7 @@ export class SyncEngine implements ISyncEngine {
     this.statusListeners.forEach(listener => listener());
   }
   private isSyncing = false;
+  private requested = false;
   private stopNetworkListener: (() => void) | null = null;
   private readonly listeners = new Set<SyncListener>();
 
@@ -113,7 +114,8 @@ export class SyncEngine implements ISyncEngine {
     return this.stopNetworkListener;
   }
 
-  syncNow(): Promise<SyncResult> {
+  syncNow(afterWrite = false): Promise<SyncResult> {
+    if (afterWrite && this.online && this.isSyncing) this.requested = true;
     return this.run(false);
   }
 
@@ -135,23 +137,33 @@ export class SyncEngine implements ISyncEngine {
     } finally {
       this.isSyncing = false;
       this.notifyStatus();
+      if (this.requested) {
+        this.requested = false;
+        void this.syncNow().catch(console.warn);
+      }
     }
   }
 
   private async pushItem(item: SyncQueueItem): Promise<void> {
     try {
       const payload = JSON.parse(item.payloadJson);
+      if (item.tableName !== 'posts') {
+        const db = await getDatabase();
+        if (!await db.getFirstAsync('SELECT id FROM sync_queue WHERE id=?', [item.id])) return;
+      }
       switch (item.tableName) {
         case 'posts':
           await this.pushPost(item.action, payload as QueuedPost);
           return;
         case 'trips':
+          if (item.action === 'DELETE') return await this.tripRemote.deleteTrip(payload.id, payload.creatorUid);
           await this.tripRemote.upsertTrip(payload);
-          await this.markRowSynced('trips', payload.id);
+          await this.markRowSynced('trips', item.id, payload.id);
           return;
         case 'expenses':
+          if (item.action === 'DELETE') return await this.expenseRemote.deleteExpense(payload.id, payload.tripId);
           await this.expenseRemote.upsertExpense(payload);
-          await this.markRowSynced('expenses', payload.id);
+          await this.markRowSynced('expenses', item.id, payload.id);
           return;
         default:
           throw new Error('Bảng đồng bộ không hợp lệ');
@@ -181,10 +193,11 @@ export class SyncEngine implements ISyncEngine {
 
   private async markRowSynced(
     table: Extract<SyncTableName, 'trips' | 'expenses'>,
+    queueId: string,
     id?: string
   ): Promise<void> {
     if (!id) return;
     const db = await getDatabase();
-    await db.runAsync(`UPDATE ${table} SET is_synced = 1 WHERE id = ?`, [id]);
+    await db.runAsync(`UPDATE ${table} SET is_synced = 1 WHERE id = ? AND EXISTS (SELECT 1 FROM sync_queue WHERE id=?)`, [id, queueId]);
   }
 }

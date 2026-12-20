@@ -1,3 +1,6 @@
+import { TripPicker, SpendingBreakdown, money, categories } from './TripOverview';
+import { useAuthStore } from '../stores/authStore';
+import type { ExpenseItem } from '@/domain/entities/expense';
 import { useTripStore } from '../stores/tripStore';
 import { useAppNavigation } from '../navigation/NavigationContext';
 import React from 'react';
@@ -8,7 +11,7 @@ import {
   Image,
   TouchableOpacity,
   ScrollView,
-  Share,
+  Share, Alert,
   Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -38,16 +41,32 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
   const topInset = Math.max(insets.top, Platform.OS === 'ios' ? 44 : 20);
 
   const {
-    expenses, remainingBudget, isLoading, error, startManualEntry,
+    expenses, remainingBudget, isLoading, error, startManualEntry, deleteExpense, isSaving,
     totalBudget,
     totalSpent,
     budgetUsagePercentage,
     budgetStatusColor,
   } = useExpenseStore();
 
-  const { activeTrip, trips, selectTrip, isLoading: busy, error: tripError } = useTripStore();
+  const uid = useAuthStore(state => state.user?.uid);
+  const { activeTrip, deleteTrip, isLoading: busy, error: tripError } = useTripStore();
   const { navigate } = useAppNavigation();
   const createTrip = () => navigate('TRIP_PLANNER', { newTrip: true });
+  const confirmDelete = (item?: ExpenseItem) => {
+    if (!activeTrip) return;
+    Alert.alert(item ? 'Xóa khoản chi?' : 'Xóa chuyến đi?', item
+      ? 'Xóa ' + item.merchantName + ' (' + money(item.amount) + ') khỏi ' + activeTrip.title + '?'
+      : 'Xóa “' + activeTrip.title + '” cùng toàn bộ lịch trình và chi phí của mọi thành viên? Không thể hoàn tác.',
+    [
+      { text: 'Hủy', style: 'cancel' },
+      { text: 'Xóa', style: 'destructive', onPress: async () => {
+        try {
+          if (item) await deleteExpense(item.id);
+          else await deleteTrip(activeTrip.id);
+        } catch { Alert.alert('Không thể xóa', 'Kiểm tra chuyến đang mở và thử lại.'); }
+      } },
+    ]);
+  };
   const handleShareTrip = () => {
     if (activeTrip) void Share.share({
       message: [activeTrip.title, activeTrip.startDate + ' – ' + activeTrip.endDate,
@@ -117,7 +136,7 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
 
             {/* Title & Metadata on Image */}
             <View style={styles.heroBottomContent}>
-              <Text style={styles.heroTitle}>{activeTrip.title}</Text>
+              <Text numberOfLines={2} style={styles.heroTitle}>{activeTrip.title}</Text>
               <Text style={styles.heroSubtitle}>
                 {activeTrip.startDate} – {activeTrip.endDate} • {activeTrip.joinedMemberUids.length} thành viên
               </Text>
@@ -127,20 +146,7 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
 
         {/* BODY CARDS */}
         <View style={styles.contentPadding}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tripRow}>
-            <TouchableOpacity style={styles.tripChip} onPress={createTrip} disabled={busy}>
-              <Text style={styles.dayHeaderTeal}>+ Tạo mới</Text>
-            </TouchableOpacity>
-            {trips.map(trip => (
-              <TouchableOpacity key={trip.id} disabled={busy || trip.id === activeTrip.id}
-                accessibilityState={{ selected: trip.id === activeTrip.id }}
-                style={[styles.tripChip, trip.id === activeTrip.id && styles.selectedChip]}
-                onPress={() => void selectTrip(trip.id)}>
-                <Text style={styles.dayHeaderTeal}>{trip.title}</Text>
-                <Text>{trip.startDate}</Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
+          <TripPicker createTrip={createTrip} />
           {(error || tripError) && <Text style={styles.dayHeaderCoral}>{error || tripError}</Text>}
           {/* CARD 1: GROUP EXPENSE SUMMARY */}
           <View style={styles.card}>
@@ -148,13 +154,13 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
               <View style={{ flex: 1 }}>
                 <Text style={styles.overlineLabel}>{isLoading ? "Đang tải…" : "ĐÃ CHI"}</Text>
                 <Text style={styles.spentAmountText}>
-                  {totalSpent.toLocaleString()} VND
+                  {money(totalSpent)}
                 </Text>
                 <Text style={styles.budgetText}>
-                  / {totalBudget.toLocaleString()} VND
+                  / {money(totalBudget)}
                 </Text>
                 <Text style={styles.budgetText}>
-                  {totalSpent > totalBudget ? 'Vượt ' + (totalSpent - totalBudget).toLocaleString() : 'Còn ' + remainingBudget.toLocaleString()} VND
+                  {totalSpent > totalBudget ? 'Vượt ' + money(totalSpent - totalBudget) : 'Còn ' + money(remainingBudget)}
                 </Text>
               </View>
 
@@ -187,24 +193,30 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
             }}>
               <Text style={styles.dayHeaderTeal}>+ Nhập chi phí thủ công</Text>
             </TouchableOpacity>
+            {!isLoading && <SpendingBreakdown expenses={expenses} />}
+            {expenses.length > 0 && <Text style={styles.dailyScheduleTitle}>Khoản chi ({expenses.length})</Text>}
             <View style={styles.expensesList}>
               {expenses.map((item) => (
-                <View key={item.id} style={styles.expenseItemRow}>
-                  <View style={styles.expenseLeft}>
-                    {renderMonochromeCategoryIcon(item.category)}
-                    <Text style={styles.expenseNameText}>
-                      {item.merchantName} · {item.date}
-                    </Text>
+                <View key={item.id} style={styles.receipt}>
+                  <View style={styles.expenseItemRow}>
+                    <View style={styles.expenseLeft}>
+                      {renderMonochromeCategoryIcon(item.category)}
+                      <Text style={[styles.expenseNameText, { flex: 1 }]}>{item.merchantName}</Text>
+                    </View>
+                    <Text style={styles.expenseAmountText}>{money(item.amount)}</Text>
                   </View>
-
-                  <Text
-                    style={[
-                      styles.expenseAmountText,
-                      item.isFromOCR && styles.ocrAmountHighlight,
-                    ]}
-                  >
-                    {item.amount.toLocaleString()} VND
-                  </Text>
+                  <View style={styles.actions}>
+                    <Text style={[styles.budgetText, { flex: 1 }]}>{item.date} · {categories[item.category]} · {item.splitMemberUids.length} người</Text>
+                    <TouchableOpacity disabled={busy || isSaving} style={styles.action} onPress={() => {
+                      startManualEntry();
+                      navigate('OCR_REVIEW', { manual: true, editId: item.id });
+                    }}>
+                      <Text style={styles.dayHeaderTeal}>Sửa</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.action} disabled={busy || isSaving} onPress={() => confirmDelete(item)}>
+                      <Text style={styles.danger}>Xóa</Text>
+                    </TouchableOpacity>
+                  </View>
                 </View>
               ))}
             </View>
@@ -222,6 +234,11 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
               </View>
             ))}
           </View>
+          {uid === activeTrip.creatorUid && (
+            <TouchableOpacity style={styles.action} disabled={busy || isSaving} onPress={() => confirmDelete()}>
+              <Text style={styles.danger}>Xóa chuyến đi</Text>
+            </TouchableOpacity>
+          )}
         </View>
         </>}
       </ScrollView>
@@ -233,9 +250,10 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
 };
 
 const styles = StyleSheet.create({
-  tripRow: { gap: 8, paddingBottom: 14 },
-  tripChip: { padding: 12, borderRadius: 12, backgroundColor: '#fff', justifyContent: 'center' },
-  selectedChip: { backgroundColor: '#CCFBF1', borderColor: '#0D9488', borderWidth: 1 },
+  receipt: { borderTopWidth: 1, borderTopColor: '#E2E8F0', paddingTop: 12 },
+  actions: { flexDirection: 'row', alignItems: 'center' },
+  action: { padding: 12, alignItems: 'center' },
+  danger: { fontWeight: '700', fontSize: 13, color: '#B91C1C' },
   screenContainer: {
     flex: 1,
     backgroundColor: '#FFFFFF',

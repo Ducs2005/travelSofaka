@@ -37,6 +37,9 @@ export async function initDatabase(db: SQLite.SQLiteDatabase): Promise<void> {
   await db.execAsync(`
     PRAGMA foreign_keys = ON;
     ${CREATE_TRIPS_TABLE}
+    CREATE TABLE IF NOT EXISTS deleted_items (
+      kind TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(kind, id)
+    );
     CREATE TABLE IF NOT EXISTS trip_selection (uid TEXT PRIMARY KEY, trip_id TEXT NOT NULL);
     ${CREATE_ACTIVITIES_TABLE}
     ${CREATE_EXPENSES_TABLE}

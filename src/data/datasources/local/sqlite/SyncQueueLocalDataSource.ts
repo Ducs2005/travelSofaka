@@ -29,6 +29,13 @@ export class SyncQueueLocalDataSource {
     };
 
     const db = transaction ?? await getDatabase();
+    // Each edit carries the entire record. Supersede older retries for the same id.
+    if (transaction && tableName !== 'posts' && 'id' in payload && typeof payload.id === 'string') {
+      await db.runAsync(
+        "DELETE FROM sync_queue WHERE table_name = ? AND json_extract(payload_json, '$.id') = ?",
+        [tableName, payload.id]
+      );
+    }
     await db.runAsync(
       `INSERT OR REPLACE INTO sync_queue (id, table_name, action, payload_json, created_at, retry_count)
       VALUES (?, ?, ?, ?, ?, ?)`,

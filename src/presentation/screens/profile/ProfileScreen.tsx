@@ -1,3 +1,5 @@
+import { useTripStore } from '@/presentation/stores/tripStore';
+import { tripDate, tripStatus } from '@/domain/usecases/trip/tripDates';
 import React, { useState, useMemo } from 'react';
 import {
   View,
@@ -10,6 +12,7 @@ import {
   ScrollView,
   ActivityIndicator,
   KeyboardAvoidingView,
+  Alert,
   Platform,
 } from 'react-native';
 import { palette, typography, radii, spacing } from '@/core/theme';
@@ -134,6 +137,9 @@ export const ProfileScreen: React.FC = () => {
   const { navigate } = useAppNavigation();
   const { user, applyProfileEdit, logout } = useAuthStore();
   const { posts } = useSocialStore();
+  const { trips, selectTrip, isLoading: loadingTrips } = useTripStore();
+  const history = trips.filter(t => tripStatus(t) === 'Đã kết thúc')
+    .sort((a, b) => tripDate(b.endDate).getTime() - tripDate(a.endDate).getTime());
   const [activeSubTab, setActiveSubTab] = useState<'posts' | 'saved' | 'history'>('posts');
   const [editingUid, setEditingUid] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
@@ -219,7 +225,7 @@ export const ProfileScreen: React.FC = () => {
           {/* Stats */}
           <View style={styles.statsRow}>
             <View style={styles.statBox}>
-              <Text style={styles.statNum}>{user.tripsCount}</Text>
+              <Text style={styles.statNum}>{trips.length}</Text>
               <Text style={styles.statLabel}>TRIPS</Text>
             </View>
             <View style={styles.statDivider} />
@@ -304,7 +310,20 @@ export const ProfileScreen: React.FC = () => {
         )}
 
         {/* ── Tab: HISTORY ── */}
-        {activeSubTab === 'history' && (
+        {activeSubTab === 'history' && history.map(trip => (
+          <TouchableOpacity key={trip.id} disabled={loadingTrips} onPress={async () => {
+            await selectTrip(trip.id);
+            if (useTripStore.getState().activeTrip?.id === trip.id) navigate('TRIP_DETAILS');
+            else Alert.alert('Không mở được chuyến đi.');
+          }}>
+            <Card style={styles.emptyCard}>
+              <Text style={styles.emptyTitle}>{trip.title}</Text>
+              <Text style={styles.emptyDesc}>{trip.startDate} – {trip.endDate}</Text>
+              <Text style={styles.emptyDesc}>Đã chi {trip.spentTotal.toLocaleString('vi-VN')} ₫ · Xem chuyến đi →</Text>
+            </Card>
+          </TouchableOpacity>
+        ))}
+        {activeSubTab === 'history' && !history.length && (
           <Card style={styles.emptyCard}>
             <Text style={styles.emptyIcon}>🗺️</Text>
             <Text style={styles.emptyTitle}>Chưa có lịch sử chuyến đi</Text>
@@ -315,7 +334,7 @@ export const ProfileScreen: React.FC = () => {
               title="Lên kế hoạch chuyến đi"
               variant="primary"
               size="sm"
-              onPress={() => navigate('TRIP_PLANNER')}
+              onPress={() => navigate('TRIP_PLANNER', { newTrip: true })}
               style={{ marginTop: spacing.base }}
             />
           </Card>

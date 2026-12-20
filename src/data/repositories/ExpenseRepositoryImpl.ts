@@ -28,11 +28,13 @@ export class ExpenseRepositoryImpl implements IExpenseRepository {
     return this.localDataSource.getExpensesByTrip(tripId);
   }
 
-  async getExpensesByTrip(tripId: string): Promise<ExpenseItem[]> {
+  async getExpensesByTrip(tripId: string, isCurrent = () => true): Promise<ExpenseItem[]> {
     const remoteItems = await remote.getExpensesByTrip(tripId).catch(() => []);
     if (remoteItems.length) {
       await writeTransaction(async tx => {
+        if (!isCurrent() || !await tx.getFirstAsync('SELECT id FROM trips WHERE id = ?', [tripId])) return;
         for (const item of remoteItems) {
+          if (await tx.getFirstAsync("SELECT id FROM deleted_items WHERE kind='expenses' AND id = ?", [item.id])) continue;
           if (item.tripId !== tripId) continue;
           if (await tx.getFirstAsync('SELECT id FROM expenses WHERE id = ? AND is_synced = 0', [item.id])) continue;
           await this.localDataSource.saveExpense(item, tx);
@@ -51,8 +53,34 @@ export class ExpenseRepositoryImpl implements IExpenseRepository {
       await this.localDataSource.saveExpense(expense, tx);
       await this.syncQueue.enqueue('expenses', 'INSERT', expense, tx);
     });
-    void syncEngine.syncNow().catch(console.warn);
+    void syncEngine.syncNow(true).catch(console.warn);
     return expense;
+  }
+
+  async updateExpense(input: ExpenseItem): Promise<ExpenseItem> {
+    const item = { ...input, isSynced: false };
+    await writeTransaction(async tx => {
+      const stored = await tx.getFirstAsync('SELECT id FROM expenses WHERE id=? AND trip_id=?', [item.id, item.tripId]);
+      if (!stored) throw Error('Khoản chi không còn trong chuyến này.');
+      await this.localDataSource.saveExpense(item, tx);
+      await this.syncQueue.enqueue('expenses', 'UPDATE', item, tx);
+    });
+    void syncEngine.syncNow(true).catch(console.warn);
+    return item;
+  }
+
+  async deleteExpense(id: string, tripId: string) {
+    await writeTransaction(async tx => {
+      const removed = await tx.runAsync('DELETE FROM expenses WHERE id=? AND trip_id=?', [id, tripId]);
+      if (!removed.changes) throw Error('Khoản chi không còn trong chuyến này.');
+      await tx.runAsync("INSERT INTO deleted_items VALUES ('expenses', ?)", [id]);
+      await tx.runAsync(
+        'UPDATE trips SET spent_total=(SELECT COALESCE(SUM(amount),0) FROM expenses WHERE trip_id=?) WHERE id=?',
+        [tripId, tripId]
+      );
+      await this.syncQueue.enqueue('expenses', 'DELETE', { id, tripId }, tx);
+    });
+    void syncEngine.syncNow(true).catch(console.warn);
   }
 
   async scanReceiptOCR(imageUri: string, base64Data?: string): Promise<OCRScanResult> {

@@ -187,8 +187,13 @@ async function testRecovery(assert: (ok: boolean, label: string) => void) {
         }
       },
     });
-    stub(base + 'remote/firestore/TripRemoteDataSource', { TripRemoteDataSource: class {} });
-    stub(base + 'remote/firestore/ExpenseRemoteDataSource', { ExpenseRemoteDataSource: class {} });
+    const deleted: string[] = [];
+    stub(base + 'remote/firestore/TripRemoteDataSource', { TripRemoteDataSource: class {
+      async deleteTrip(id: string, uid: string) { deleted.push(id + '/' + uid); }
+    } });
+    stub(base + 'remote/firestore/ExpenseRemoteDataSource', { ExpenseRemoteDataSource: class {
+      async deleteExpense(id: string, tripId: string) { deleted.push(id + '/' + tripId); }
+    } });
     stub(base + 'local/sqlite/PostLocalDataSource', {
       PostLocalDataSource: class { async markSynced() {} },
     });
@@ -245,6 +250,11 @@ async function testRecovery(assert: (ok: boolean, label: string) => void) {
       && !('localImageUri' in sent[2]), 'Nhấn đôi chỉ gửi một lần với ID cũ và URL ảnh từ xa');
     assert(!engine.getStatus().isSyncing && (await restarted.getCounts()).pausedCount === 0 &&
       await restarted.countPending() === 0, 'Thành công mới xóa và mở khóa');
+    await restarted.enqueue('expenses', 'DELETE', { id: 'bill', tripId: 'trip' });
+    await restarted.enqueue('trips', 'DELETE', { id: 'trip', creatorUid: 'owner' });
+    const outcome = await engine.syncNow();
+    assert(outcome.pushed === 2 && outcome.remaining === 0, 'Xóa thành công dọn sạch hàng đợi');
+    assert(deleted.join(',') === 'bill/trip,trip/owner', 'Gửi đúng lệnh xóa và đúng ID, không ghi lại bản cũ');
     stop();
   } finally {
     db.close();

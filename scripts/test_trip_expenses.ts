@@ -12,6 +12,8 @@ import { useAuthStore } from '../src/presentation/stores/authStore';
 import { filterDestinations } from '../src/presentation/screens/explore/destinations';
 import { appendDestination, plannerDraft } from '../src/presentation/screens/planner/plannerDraft';
 import { drainSyncQueue } from '../src/data/datasources/sync/drainSyncQueue';
+import { tripStatus } from '../src/domain/usecases/trip/tripDates';
+import { CalculateBudgetUseCase } from '../src/domain/usecases/expense/CalculateBudgetUseCase';
 
 const dir = mkdtempSync(join(tmpdir(), 'trip-expenses-'));
 const file = join(dir, 'test.db');
@@ -83,6 +85,28 @@ const bill = {
   merchantName: 'Cafe', amount: 185000, category: 'FOOD' as const,
   isFromOCR: true, date: '20/12/2026', splitMemberUids: ['alice'],
 };
+
+test('Trip groups use inclusive local calendar dates', () => {
+  assert.equal(tripStatus(draft, new Date(2026, 11, 19, 23, 59)), 'Sắp đi');
+  assert.equal(tripStatus(draft, new Date(2026, 11, 20, 0, 0)), 'Đang đi');
+  assert.equal(tripStatus(draft, new Date(2026, 11, 21, 23, 59)), 'Đang đi');
+  assert.equal(tripStatus(draft, new Date(2026, 11, 22)), 'Đã kết thúc');
+  assert.equal(tripStatus({ startDate: '29/02/2024', endDate: '2024-02-29' }, new Date(2024, 1, 29)), 'Đang đi');
+  assert.equal(tripStatus({ ...draft, startDate: '29/02/2026' }), 'Chưa rõ ngày');
+  assert.equal(tripStatus({ ...draft, endDate: '2026-12-01' }), 'Chưa rõ ngày');
+});
+
+test('Category totals and member shares account for every đồng', () => {
+  const base = { ...bill, id: 'e1', tripId: 'a', createdAt: 0, isSynced: false };
+  const summary = new CalculateBudgetUseCase().execute(100000, [
+    { ...base, amount: 100001, splitMemberUids: ['A', 'B', 'C'] },
+    { ...base, id: 'e2', amount: 20001, category: 'OTHER', splitMemberUids: ['C', 'A'] },
+  ]);
+  assert.deepEqual(summary.memberSplitSummary, { A: 43334, B: 33334, C: 43334 });
+  assert.equal(summary.categoryBreakdown.FOOD, 100001);
+  assert.equal(summary.categoryBreakdown.OTHER, 20001);
+  assert.equal(Object.values(summary.memberSplitSummary).reduce((a,b) => a+b), summary.totalSpent);
+});
 
 test('Trip and receipt lifecycle on disk', async t => {
   t.after(() => { db.close(); rmSync(dir, { recursive: true }); });
@@ -246,5 +270,110 @@ test('Trip and receipt lifecycle on disk', async t => {
     }, await queue.getPaused());
     assert.deepEqual([...sent.values()].sort(), [a, b].sort());
     assert.deepEqual({ ...await queue.getCounts() }, { pendingCount: 0, pausedCount: 0 });
+  });
+  const original = expenses().expenses.find(e => e.id !== 'cloud')!;
+  await t.test('an older fetch cannot overwrite an edit even after upload completes', async () => {
+    const normal = fetchExpenses;
+    let resolve!: (items: ExpenseItem[]) => void;
+    fetchExpenses = () => new Promise(done => { resolve = done; });
+    await trips().selectTrip(a);
+    await settle();
+    expenses().startManualEntry();
+    await expenses().addExpense({ ...input, amount: 220000 }, original.id);
+    db.prepare('UPDATE expenses SET is_synced=1 WHERE id=?').run(original.id);
+    resolve([{ ...original, isSynced: true }]);
+    await settle();
+    fetchExpenses = normal;
+    assert.equal(expenses().totalSpent, 221000);
+    assert.equal(db.prepare('SELECT amount FROM expenses WHERE id=?').get(original.id)?.amount, 220000);
+  });
+  await t.test('editing preserves receipt identity, updates totals and replaces old retries', async () => {
+    expenses().startManualEntry();
+    await expenses().addExpense({ ...input, amount: 230000 }, original.id);
+    db.exec("UPDATE sync_queue SET retry_count=5 WHERE table_name='expenses'");
+    expenses().startManualEntry();
+    const changed = await expenses().addExpense({ ...input, amount: 140000, category: 'TRANSPORT' }, original.id);
+    assert.equal(changed.id, original.id);
+    assert.equal(changed.createdAt, original.createdAt);
+    assert.equal(changed.isFromOCR, true);
+    assert.equal(expenses().remainingBudget, 859000);
+    assert.equal(expenses().getCategoryTotal('TRANSPORT'), 140000);
+    assert.equal(expenses().getSplitSummary().alice, 141000);
+    const pending = db.prepare("SELECT * FROM sync_queue WHERE table_name='expenses'").all();
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].action, 'UPDATE');
+    assert.equal(pending[0].retry_count, 0);
+    await trips().restore();
+    await settle();
+    assert.equal(expenses().expenses.length, 2);
+    assert.equal(expenses().totalSpent, 141000);
+  });
+  await t.test('delete rolls back on failure, then persists despite stale remote item', async () => {
+    db.exec("CREATE TRIGGER reject_delete BEFORE INSERT ON sync_queue BEGIN SELECT RAISE(ABORT,'rollback'); END");
+    await assert.rejects(expenses().deleteExpense('cloud'), /rollback/);
+    assert.equal(expenses().totalSpent, 141000);
+    assert.equal(db.prepare("SELECT id FROM expenses WHERE id='cloud'").get()?.id, 'cloud');
+    db.exec('DROP TRIGGER reject_delete');
+    await expenses().deleteExpense('cloud');
+    await assert.rejects(expenses().deleteExpense('cloud'));
+    await trips().restore();
+    await settle();
+    assert.equal(expenses().expenses.length, 1);
+    assert.equal(expenses().totalSpent, 140000);
+    assert.equal(trips().activeTrip?.spentTotal, 140000);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM sync_queue WHERE action='DELETE'").get()?.n, 1);
+  });
+  await t.test('cross-trip edit and delete rejected, non-owner cannot delete a shared trip', async () => {
+    await trips().selectTrip('shared');
+    await settle();
+    await assert.rejects(trips().deleteTrip('shared'));
+    await assert.rejects(expenses().deleteExpense(original.id));
+    await assert.rejects(expenses().addExpense({ ...input, isFromOCR: false, tripId: 'shared' }, original.id));
+    await trips().selectTrip(a);
+    await settle();
+    assert.equal(expenses().totalSpent, 140000);
+  });
+  await t.test('delete A removes children and retries, preserves B and blocks late reload', async () => {
+    const removed = trips().activeTrip!;
+    await trips().addActivity({ id: 'act_a', tripId: a, dayIndex: 1, title: 'Visit', time: '10:00' });
+    await settle();
+    db.exec("CREATE TRIGGER reject_trip BEFORE INSERT ON sync_queue BEGIN SELECT RAISE(ABORT,'blocked'); END");
+    await assert.rejects(trips().deleteTrip(a), /blocked/);
+    assert.equal(trips().activeTrip?.id, a);
+    assert.equal(db.prepare('SELECT count(*) n FROM activities WHERE trip_id=?').get(a)?.n, 1);
+    db.exec('DROP TRIGGER reject_trip');
+    await trips().deleteTrip(a);
+    await settle();
+    const next = trips().activeTrip?.id;
+    assert.ok(next && next !== a);
+    for (const table of ['expenses', 'activities', 'trip_selection']) {
+      assert.equal(db.prepare('SELECT count(*) n FROM ' + table + ' WHERE trip_id=?').get(a)?.n, 0);
+    }
+    const queued = db.prepare("SELECT action FROM sync_queue WHERE json_extract(payload_json,'$.id')=? OR json_extract(payload_json,'$.tripId')=?").all(a,a);
+    assert.deepEqual(queued.map(item => item.action), ['DELETE']);
+    remoteTrips.push(removed);
+    db.close();
+    db = new DatabaseSync(file);
+    await trips().restore();
+    await settle();
+    assert.equal(trips().activeTrip?.id, next);
+    assert.ok(!trips().trips.some(trip => trip.id === a));
+    await trips().selectTrip(b);
+    await settle();
+    assert.equal(expenses().totalSpent, 50000);
+  });
+  await t.test('deleting the last trip resets selection, scan and budget', async () => {
+    remoteTrips = [];
+    await login('charlie');
+    await trips().savePlan(draft);
+    await settle();
+    expenses().startManualEntry();
+    await trips().deleteTrip(trips().activeTrip!.id);
+    assert.equal(trips().activeTrip, null);
+    assert.equal(trips().trips.length, 0);
+    assert.equal(expenses().scanTripId, null);
+    assert.equal(expenses().totalBudget, 0);
+    await trips().restore();
+    assert.equal(trips().activeTrip, null);
   });
 });

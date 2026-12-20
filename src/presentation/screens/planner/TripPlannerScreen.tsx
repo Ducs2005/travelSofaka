@@ -1,3 +1,4 @@
+import { tripDate } from '@/domain/usecases/trip/tripDates';
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert } from 'react-native';
 import { palette, typography, radii, spacing } from '@/core/theme';
@@ -18,7 +19,7 @@ export const TripPlannerScreen: React.FC = () => {
   const [destination, setDestination] = useState(draft.destination);
   const destinations = Array.from(new Set(destination.split(',').map(item => item.trim()).filter(Boolean)));
   const [days, setDays] = useState(activeTrip
-    ? String(Math.max(1, Math.round((Date.parse(activeTrip.endDate) - Date.parse(activeTrip.startDate)) / 86400000) + 1))
+    ? String(Math.max(1, Math.round((tripDate(activeTrip.endDate).getTime() - tripDate(activeTrip.startDate).getTime()) / 86400000) + 1))
     : '3');
   const [budget, setBudget] = useState(String(activeTrip?.budgetTotal ?? 3000000));
   const [startDate, setStartDate] = useState(activeTrip?.startDate ?? new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }));
@@ -51,11 +52,11 @@ export const TripPlannerScreen: React.FC = () => {
     if (isLoading) return;
     const count = Number(days);
     const amount = Number(budget.replace(/[\s,]/g, ''));
-    const start = new Date(startDate);
+    const start = tripDate(startDate);
     setRetryAI(false);
     if (!tripTitle.trim() || !destinations.length || !Number.isSafeInteger(amount) || amount <= 0 ||
         !Number.isInteger(count) || count < 1 || count > 14 || Number.isNaN(start.getTime())) {
-      setPlannerError('Kiểm tra tên, điểm đến, ngày khởi hành, số ngày (1–14) và ngân sách dương.');
+      setPlannerError('Kiểm tra tên, điểm đến, ngày khởi hành (DD/MM/YYYY), số ngày (1–14) và ngân sách dương.');
       return;
     }
     const end = new Date(start);
@@ -101,11 +102,11 @@ export const TripPlannerScreen: React.FC = () => {
       {/* Top Header */}
       <View style={styles.headerBar}>
         <TouchableOpacity onPress={goBack}>
-          <Text style={styles.backBtnText}>← Back</Text>
+          <Text style={styles.backBtnText}>← Quay lại</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>{editId ? 'Sửa chuyến đi' : 'Tạo chuyến đi'}</Text>
         <TouchableOpacity disabled={isLoading} onPress={() => void save(false)}>
-          <Text style={styles.saveBtnText}>Save</Text>
+          <Text style={styles.saveBtnText}>Lưu</Text>
         </TouchableOpacity>
       </View>
 
@@ -113,18 +114,18 @@ export const TripPlannerScreen: React.FC = () => {
         {/* Trip Meta Card */}
         <Card style={styles.metaCard}>
           {!editId && <Text style={styles.helperText}>Bản nháp chuyến mới. Chuyến đang mở sẽ được giữ nguyên.</Text>}
-          <Input label="TRIP TITLE" value={tripTitle} onChangeText={setTripTitle} placeholder="Summer trip" />
-          <Input label="DESTINATIONS (separate with commas)" value={destination} onChangeText={setDestination} placeholder="Da Nang, Hoi An" />
-          <Input label="START DATE" value={startDate} onChangeText={setStartDate} placeholder="Nov 12, 2026" />
+          <Input label="TÊN CHUYẾN ĐI" value={tripTitle} onChangeText={setTripTitle} placeholder="Summer trip" />
+          <Input label="ĐIỂM ĐẾN (cách nhau bằng dấu phẩy)" value={destination} onChangeText={setDestination} placeholder="Da Nang, Hoi An" />
+          <Input label="NGÀY BẮT ĐẦU" value={startDate} onChangeText={setStartDate} placeholder="DD/MM/YYYY" />
 
           <View style={styles.rowGrid}>
             <View style={styles.gridBox}>
-              <Input label="DAYS" value={days} onChangeText={setDays} keyboardType="number-pad" containerStyle={{ marginBottom: 0 }} />
+              <Input label="SỐ NGÀY" value={days} onChangeText={setDays} keyboardType="number-pad" containerStyle={{ marginBottom: 0 }} />
             </View>
-            <View style={styles.gridBox}><Input label="BUDGET (VND)" value={budget} onChangeText={setBudget} keyboardType="number-pad" containerStyle={{ marginBottom: 0 }} /></View>
+            <View style={styles.gridBox}><Input label="NGÂN SÁCH (VND)" value={budget} onChangeText={setBudget} keyboardType="number-pad" containerStyle={{ marginBottom: 0 }} /></View>
           </View>
 
-          <Input label="PREFERENCES" value={preferences} onChangeText={setPreferences} multiline placeholder="Ẩm thực, thiên nhiên..." />
+          <Input label="SỞ THÍCH" value={preferences} onChangeText={setPreferences} multiline placeholder="Ẩm thực, thiên nhiên..." />
           <Button title={retryAI ? 'Thử lại với AI' : 'Tạo lịch trình với AI'} variant="primary" isLoading={isLoading} onPress={() => void save(true)} />
           {plannerError ? <Text style={styles.errorText}>{plannerError}</Text> : <Text style={styles.helperText}>
             AI sẽ tạo lịch cho điểm đến đầu tiên.{editId ? ' Lịch mới sẽ thay thế các hoạt động hiện tại.' : ''}
@@ -173,13 +174,13 @@ export const TripPlannerScreen: React.FC = () => {
                 </View>
                 <View style={styles.activityActions}>
                   <TouchableOpacity onPress={() => void handleEditActivity(act)}><Text style={styles.activityAction}>{editingActivityId === act.id ? 'Save' : 'Edit'}</Text></TouchableOpacity>
-                  <TouchableOpacity onPress={async () => {
-                    try {
-                      await removeActivity(act.id);
-                    } catch {
-                      Alert.alert('Xóa chưa thành công', 'Không thể xóa hoạt động.');
-                    }
-                  }}><Text style={styles.removeAction}>Remove</Text></TouchableOpacity>
+                  <TouchableOpacity onPress={() => Alert.alert('Xóa hoạt động?', act.title, [
+                    { text: 'Hủy', style: 'cancel' },
+                    { text: 'Xóa', style: 'destructive', onPress: async () => {
+                      try { await removeActivity(act.id); }
+                      catch { Alert.alert('Không thể xóa hoạt động.'); }
+                    } },
+                  ])}><Text style={styles.removeAction}>Xóa</Text></TouchableOpacity>
                 </View>
               </View>
             ))}

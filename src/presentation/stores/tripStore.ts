@@ -18,6 +18,7 @@ interface TripState {
   isLoading: boolean;
   error: string | null;
   restore: () => Promise<void>;
+  deleteTrip: (id: string) => Promise<void>;
   selectTrip: (id: string) => Promise<void>;
   setSelectedDayIndex: (index: number) => void;
   addActivity: (activity: Activity) => Promise<void>;
@@ -79,6 +80,21 @@ export const useTripStore = create<TripState>((set, get) => {
         else set({ trips: merged });
       } catch {
         if (token === session) set({ isLoading: false, error: 'Không tải được chuyến đi.' });
+      }
+    },
+    deleteTrip: async id => {
+      const { activeTrip, trips, isLoading } = get();
+      if (!activeTrip || activeTrip.id !== id || activeTrip.creatorUid !== currentUid())
+        throw Error('Chỉ chủ chuyến mới được xóa chuyến đang mở.');
+      if (isLoading || useExpenseStore.getState().isSaving) throw Error('Đang lưu dữ liệu.');
+      const token = ++session;
+      const remaining = trips.filter(t => t.id !== id);
+      set({ isLoading: true, error: null });
+      try {
+        await tripRepository.deleteTrip(id, remaining[0]?.id);
+        if (token === session) activate(remaining[0] ?? null, remaining);
+      } finally {
+        if (token === session) set({ isLoading: false });
       }
     },
     selectTrip: async id => {
