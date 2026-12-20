@@ -62,7 +62,7 @@ export class ParseReceiptTextUseCase {
     if (!rawText || rawText.trim().length === 0) {
       return {
         merchantName: 'Hóa đơn chưa nhận diện',
-        date: this.getTodayFormatted(),
+        date: '',
         amount: 0,
         confidence: 0,
         category: 'OTHER',
@@ -384,7 +384,7 @@ export class ParseReceiptTextUseCase {
       return `${isoMatch[3].padStart(2, '0')}/${isoMatch[2].padStart(2, '0')}/${isoMatch[1]}`;
     }
 
-    return this.getTodayFormatted();
+    return '';
   }
 
   /**

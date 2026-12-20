@@ -8,20 +8,36 @@ import {
 } from './schema';
 
 const DATABASE_NAME = 'travelsofaka.db';
-let dbInstance: SQLite.SQLiteDatabase | null = null;
+let opening: Promise<SQLite.SQLiteDatabase> | undefined;
 
-export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
-  if (!dbInstance) {
-    dbInstance = await SQLite.openDatabaseAsync(DATABASE_NAME);
-    await initDatabase(dbInstance);
-  }
-  return dbInstance;
+export function getDatabase(): Promise<SQLite.SQLiteDatabase> {
+  opening ??= SQLite.openDatabaseAsync(DATABASE_NAME).then(async db => {
+    await initDatabase(db);
+    return db;
+  }).catch(error => {
+    opening = undefined;
+    throw error;
+  });
+  return opening;
+}
+
+// Serialize cache refreshes and user saves so two writers cannot compete for SQLite.
+let lastWrite = Promise.resolve();
+
+export function writeTransaction(task: (db: SQLite.SQLiteDatabase) => Promise<void>): Promise<void> {
+  const next = lastWrite.then(async () => {
+    const db = await getDatabase();
+    await db.withExclusiveTransactionAsync(task);
+  });
+  lastWrite = next.catch(() => undefined);
+  return next;
 }
 
 export async function initDatabase(db: SQLite.SQLiteDatabase): Promise<void> {
   await db.execAsync(`
     PRAGMA foreign_keys = ON;
     ${CREATE_TRIPS_TABLE}
+    CREATE TABLE IF NOT EXISTS trip_selection (uid TEXT PRIMARY KEY, trip_id TEXT NOT NULL);
     ${CREATE_ACTIVITIES_TABLE}
     ${CREATE_EXPENSES_TABLE}
     ${CREATE_POSTS_CACHE_TABLE}

@@ -33,7 +33,8 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
   const topInset = Math.max(insets.top, Platform.OS === 'ios' ? 44 : 20);
   const bottomInset = Math.max(insets.bottom, Platform.OS === 'ios' ? 24 : 12);
 
-  const { scanReceipt, isScanningOCR } = useExpenseStore();
+  const { scanReceipt, isScanningOCR, setLatestOCRResult } = useExpenseStore();
+  const [originalId] = useState(useExpenseStore.getState().tripId);
   const [capturedImageUri, setCapturedImageUri] = useState<string | null>(null);
   const [capturedBase64, setCapturedBase64] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
@@ -117,6 +118,10 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
 
   // 3. Process the actual receipt via OCR
   const processRealReceipt = async (imageUri: string, base64?: string) => {
+    if (!originalId || originalId !== useExpenseStore.getState().tripId) {
+      Alert.alert('Chọn lại chuyến đi', 'Chuyến đi đã thay đổi.');
+      return;
+    }
     setIsProcessing(true);
     setProcessingStatusText('Đang gửi ảnh tới AI OCR Engine...');
 
@@ -126,7 +131,7 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
 
       setTimeout(() => {
         setIsProcessing(false);
-        if (onScanComplete) {
+        if (onScanComplete && originalId === useExpenseStore.getState().scanTripId) {
           onScanComplete(result);
         }
       }, 500);
@@ -139,16 +144,18 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
           {
             text: 'Nhập thủ công',
             onPress: () => {
-              if (onScanComplete) {
-                onScanComplete({
+              if (onScanComplete && originalId === useExpenseStore.getState().scanTripId) {
+                const manual: OCRScanResult = {
                   merchantName: 'Hóa đơn chưa nhận diện',
-                  date: new Date().toLocaleDateString('vi-VN'),
+                  date: '',
                   amount: 0,
                   confidence: 0,
                   category: 'OTHER',
                   rawText: '',
                   imageUri,
-                });
+                };
+                setLatestOCRResult(manual);
+                onScanComplete(manual);
               }
             },
           },

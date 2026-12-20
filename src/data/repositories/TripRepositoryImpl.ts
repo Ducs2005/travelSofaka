@@ -1,10 +1,12 @@
+import { auth } from '@/core/firebase/firebaseConfig';
 import { ITripRepository } from '@/domain/repositories/trip_repository';
 import { TripPlan } from '@/domain/entities/trip';
 import { Activity } from '@/domain/entities/activity';
 import { TripLocalDataSource } from '../datasources/local/sqlite/TripLocalDataSource';
 import { SyncQueueLocalDataSource } from '../datasources/local/sqlite/SyncQueueLocalDataSource';
 import { TripRemoteDataSource } from '../datasources/remote/firestore/TripRemoteDataSource';
-import { isConnectivityError } from '../datasources/remote/firestore/firestoreError';
+import { writeTransaction } from '../datasources/local/sqlite/database';
+import { syncEngine } from '../datasources/sync';
 import { generateGeminiItinerary } from '../datasources/remote/ai/gemini_itinerary';
 
 const remote = new TripRemoteDataSource();
@@ -16,100 +18,43 @@ export class TripRepositoryImpl implements ITripRepository {
   ) {}
 
   async getActiveTrip(): Promise<TripPlan | null> {
-    // Thử lấy từ local trước (offline-first)
-    const localTrip = await this.localDataSource.getActiveTrip();
-    if (localTrip) return localTrip;
-
-    // Fallback seed data nếu chưa có gì
-    const defaultTrip: TripPlan = {
-      id: 'trip_danang_hoian_01',
-      creatorUid: 'user_viet_tran',
-      title: 'Da Nang – Hoi An Summer Squad',
-      destinations: ['Da Nang', 'Hoi An'],
-      startDate: 'Oct 24, 2026',
-      endDate: 'Oct 26, 2026',
-      budgetTotal: 6000000,
-      spentTotal: 2635000,
-      joinedMemberUids: ['user_viet_tran', 'user_duc_pham', 'user_tu_le', 'user_lam_nguyen'],
-      isActive: true,
-      isSynced: false,
-      createdAt: Date.now(),
-      activities: [
-        {
-          id: 'act_1',
-          tripId: 'trip_danang_hoian_01',
-          dayIndex: 1,
-          time: '09:00 AM',
-          title: 'Arrive in Da Nang & Beach Coffee',
-          locationName: 'My Khe Beach',
-          estimatedCost: 150000,
-        },
-        {
-          id: 'act_2',
-          tripId: 'trip_danang_hoian_01',
-          dayIndex: 1,
-          time: '04:30 PM',
-          title: 'Son Tra Peninsula Scooter Ride',
-          locationName: 'Son Tra',
-          estimatedCost: 120000,
-        },
-        {
-          id: 'act_3',
-          tripId: 'trip_danang_hoian_01',
-          dayIndex: 1,
-          time: '07:30 PM',
-          title: 'Helio Night Market Seafood',
-          locationName: 'Helio Center',
-          estimatedCost: 350000,
-        },
-      ],
-    };
-
-    await this.localDataSource.saveTrip(defaultTrip);
-    return defaultTrip;
+    const uid = auth.currentUser?.uid;
+    return uid ? (await this.localDataSource.getTrips(uid))[0] ?? null : null;
   }
 
-  async getTrips(uid: string): Promise<TripPlan[]> {
-    try {
-      const remoteTrips = await remote.getTrips(uid);
-      if (remoteTrips.length > 0) return remoteTrips;
-    } catch (_e) {
-      // offline fallback
+  getLocalTrips(uid: string) {
+    return this.localDataSource.getTrips(uid);
+  }
+
+  selectTrip(uid: string, id: string) {
+    return this.localDataSource.select(uid, id);
+  }
+
+  async getTrips(uid = auth.currentUser?.uid): Promise<TripPlan[]> {
+    if (!uid) return [];
+    const trips = await remote.getTrips(uid).catch(() => []);
+    if (trips.length) {
+      await writeTransaction(async tx => {
+        for (const trip of trips) {
+          // Never replace a newer local edit with a late response.
+          if (await tx.getFirstAsync('SELECT id FROM trips WHERE id = ?', [trip.id])) continue;
+          await this.localDataSource.saveTrip({ ...trip, isSynced: true }, tx);
+        }
+      });
     }
-    const active = await this.getActiveTrip();
-    return active ? [active] : [];
+    return this.getLocalTrips(uid);
   }
 
   async getTripById(id: string): Promise<TripPlan | null> {
-    try {
-      return await remote.getTripById(id);
-    } catch (_e) {
-      const active = await this.getActiveTrip();
-      return active?.id === id ? active : null;
-    }
+    return (await this.getTrips()).find(trip => trip.id === id) ?? null;
   }
 
-  async createTrip(tripData: Omit<TripPlan, 'id' | 'createdAt' | 'isSynced'>): Promise<TripPlan> {
-    try {
-      const created = await remote.createTrip(tripData);
-      await this.localDataSource.saveTrip(created);
-      return created;
-    } catch (error) {
-      // Offline: tạo local trước
-      const newTrip: TripPlan = {
-        ...tripData,
-        id: 'trip_' + Date.now(),
-        createdAt: Date.now(),
-        isSynced: false,
-      };
-      await this.localDataSource.saveTrip(newTrip);
-
-      // OFF-03: xếp vào sync_queue để Sync Engine đẩy lên Firestore khi có mạng lại
-      if (isConnectivityError(error)) {
-        await this.syncQueue.enqueue('trips', 'INSERT', newTrip);
-      }
-      return newTrip;
-    }
+  createTrip(data: Omit<TripPlan, 'id' | 'createdAt' | 'isSynced'>): Promise<TripPlan> {
+    const id = 'trip_' + Date.now() + '_' + Math.random().toString(36).slice(2);
+    return this.saveTrip({
+      ...data, id, createdAt: Date.now(), isSynced: false,
+      activities: data.activities.map(activity => ({ ...activity, tripId: id })),
+    });
   }
 
   async generateAIItinerary(
@@ -122,21 +67,16 @@ export class TripRepositoryImpl implements ITripRepository {
   }
 
   async saveTrip(trip: TripPlan): Promise<TripPlan> {
-    try {
-      const syncedTrip = { ...trip, isSynced: true };
-      await remote.upsertTrip(syncedTrip);
-      await this.localDataSource.saveTrip(syncedTrip);
-      return syncedTrip;
-    } catch (error) {
-      const localTrip = { ...trip, isSynced: false };
-      await this.localDataSource.saveTrip(localTrip);
-
-      // OFF-03: xếp bản cập nhật chuyến đi vào sync_queue (Last-Write-Wins theo createdAt)
-      if (isConnectivityError(error)) {
-        await this.syncQueue.enqueue('trips', 'UPDATE', localTrip);
-      }
-      return localTrip;
-    }
+    const uid = auth.currentUser?.uid;
+    if (!uid || !trip.joinedMemberUids.includes(uid)) throw Error('Hãy đăng nhập lại.');
+    const local = { ...trip, isSynced: false };
+    await writeTransaction(async tx => {
+      await this.localDataSource.saveTrip(local, tx);
+      await this.localDataSource.select(uid, trip.id, tx);
+      await this.syncQueue.enqueue('trips', 'UPDATE', local, tx);
+    });
+    void syncEngine.syncNow().catch(console.warn);
+    return local;
   }
 
   async saveActivities(tripId: string, activities: Activity[]): Promise<void> {
