@@ -224,6 +224,8 @@ test('Trip and receipt lifecycle on disk', async t => {
     assert.equal(trips().activeTrip?.id, a);
     assert.deepEqual(trips().activeTrip?.destinations, ['Hội An', place.title]);
     assert.equal(appendDestination(trips().activeTrip!, '  ' + place.title.toUpperCase()), null);
+    assert.equal(appendDestination(trips().activeTrip!, place.name), null);
+    assert.equal(appendDestination(trips().activeTrip!, 'Hoi An Ancient Town'), null);
     assert.equal(expenses().totalSpent, 186000);
   });
   await t.test('Explore draft survives AI failure, retry creates a separate trip', async () => {

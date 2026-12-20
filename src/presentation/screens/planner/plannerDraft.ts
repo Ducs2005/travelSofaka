@@ -1,5 +1,5 @@
 import type { TripPlan } from '@/domain/entities/trip';
-import { normalizeSearch } from '../explore/destinations';
+import { resolvePlace } from '../explore/destinations';
 
 export function plannerDraft(
   params: { newTrip?: boolean; destinationTitle?: string },
@@ -16,7 +16,8 @@ export function plannerDraft(
 
 export function appendDestination(trip: TripPlan, title: string) {
   const name = title.trim();
-  if (!name || trip.destinations.some(item => normalizeSearch(item) === normalizeSearch(name))) {
+  const place = resolvePlace({ title: name });
+  if (!place || trip.destinations.some(item => resolvePlace({ title: item })?.id === place.id)) {
     return null;
   }
   const { budgetTotal, startDate, endDate } = trip;

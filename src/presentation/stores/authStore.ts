@@ -9,7 +9,7 @@ interface AuthState {
 
   // Actions
   setUser: (user: UserProfile | null) => void;
-  applyProfileEdit: (uid: string, changes: Pick<UserProfile, 'displayName' | 'bio' | 'location'>) => void;
+  applyProfileEdit: (uid: string, changes: Pick<UserProfile, 'displayName' | 'bio' | 'location' | 'avatarUrl'>) => void;
   setLoading: (isLoading: boolean) => void;
   setError: (error: string | null) => void;
   logout: () => void;

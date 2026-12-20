@@ -1,3 +1,9 @@
+import { PostLocalDataSource } from '@/data/datasources/local/sqlite/PostLocalDataSource';
+import type { TravelPost } from '@/domain/entities/post';
+import { defaultFilters, usePlaceStore } from '@/presentation/stores/placeStore';
+import { LibraryStatus, PlaceCard } from '../explore/PlaceCard';
+import * as ImagePicker from 'expo-image-picker';
+import { createPostImageStorage } from '@/data/datasources/remote/storage/PostImageStorage';
 import { useTripStore } from '@/presentation/stores/tripStore';
 import { tripDate, tripStatus } from '@/domain/usecases/trip/tripDates';
 import React, { useState, useMemo } from 'react';
@@ -21,23 +27,24 @@ import { useAuthStore } from '@/presentation/stores/authStore';
 import { useSocialStore } from '@/presentation/stores/socialStore';
 import { useAppNavigation } from '@/presentation/navigation/NavigationContext';
 import { AuthRepositoryImpl } from '@/data/repositories/AuthRepositoryImpl';
+import { saveProfile, type ProfileDraft } from './saveProfile';
 
 const authRepo = new AuthRepositoryImpl();
-
-const AVATAR_PLACEHOLDER =
-  'https://ui-avatars.com/api/?background=0d9488&color=fff&size=160&name=';
+const cache = new PostLocalDataSource();
 
 // ─── Edit Profile Modal ───────────────────────────────────────────────────────
 interface EditProfileModalProps {
   initialName: string;
+  initialAvatar?: string;
   initialBio: string;
   initialLocation: string;
   onClose: () => void;
-  onSave: (data: { displayName: string; bio: string; location: string }) => Promise<void>;
+  onSave: (data: ProfileDraft) => Promise<void>;
 }
 
 const EditProfileModal: React.FC<EditProfileModalProps> = ({
   initialName,
+  initialAvatar,
   initialBio,
   initialLocation,
   onClose,
@@ -46,22 +53,35 @@ const EditProfileModal: React.FC<EditProfileModalProps> = ({
   const [name, setName] = useState(initialName);
   const [bio, setBio] = useState(initialBio);
   const [location, setLocation] = useState(initialLocation);
+  const [photo, setPhoto] = useState<string>();
+  const pickPhoto = async () => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.85,
+      });
+      if (!result.canceled) setPhoto(result.assets[0].uri);
+    } catch { setError('Không mở được thư viện ảnh. Hãy kiểm tra quyền truy cập.'); }
+  };
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const savingRef = React.useRef(false);
   const handleSave = async () => {
+    if (savingRef.current) return;
     if (!name.trim()) {
       setError('Tên hiển thị không được để trống');
       return;
     }
+    savingRef.current = true;
     setSaving(true);
     setError(null);
     try {
-      await onSave({ displayName: name.trim(), bio: bio.trim(), location: location.trim() });
+      await onSave({ displayName: name, bio, location, photoUri: photo });
       onClose();
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Lưu thất bại');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -72,10 +92,15 @@ const EditProfileModal: React.FC<EditProfileModalProps> = ({
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.modalOverlay}
       >
-        <View style={styles.modalSheet}>
+        <ScrollView keyboardShouldPersistTaps="handled" style={styles.modalSheet} contentContainerStyle={{ paddingBottom: 54 }}>
           <View style={styles.modalHandle} />
           <Text style={styles.modalTitle}>Chỉnh sửa hồ sơ</Text>
 
+          <TouchableOpacity disabled={saving} onPress={pickPhoto} style={styles.photoPicker}>
+            {(photo || initialAvatar) ? <Image source={{ uri: photo || initialAvatar }} style={styles.avatar} /> : null}
+            <Text style={styles.editBtnText}>Chọn ảnh đại diện</Text>
+          </TouchableOpacity>
+          {photo && <Text style={styles.emptyDesc}>Ảnh sẽ được tải lên khi bạn bấm Lưu.</Text>}
           <Text style={styles.inputLabel}>Tên hiển thị *</Text>
           <TextInput
             editable={!saving}
@@ -126,7 +151,7 @@ const EditProfileModal: React.FC<EditProfileModalProps> = ({
               )}
             </TouchableOpacity>
           </View>
-        </View>
+        </ScrollView>
       </KeyboardAvoidingView>
     </Modal>
   );
@@ -135,41 +160,51 @@ const EditProfileModal: React.FC<EditProfileModalProps> = ({
 // ─── ProfileScreen ────────────────────────────────────────────────────────────
 export const ProfileScreen: React.FC = () => {
   const { navigate } = useAppNavigation();
-  const { user, applyProfileEdit, logout } = useAuthStore();
+  const { user, logout } = useAuthStore();
   const { posts } = useSocialStore();
   const { trips, selectTrip, isLoading: loadingTrips } = useTripStore();
   const history = trips.filter(t => tripStatus(t) === 'Đã kết thúc')
     .sort((a, b) => tripDate(b.endDate).getTime() - tripDate(a.endDate).getTime());
-  const [activeSubTab, setActiveSubTab] = useState<'posts' | 'saved' | 'history'>('posts');
+  const { entries, tab: activeSubTab, setTab: setActiveSubTab, loading, error } = usePlaceStore();
+  const saved = entries.filter(e => e.savedAt);
+  const notes = entries.filter(e => !e.savedAt && (e.stars || e.note));
+  const [postId, setPostId] = useState<string>();
   const [editingUid, setEditingUid] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
 
-  // Posts của chính user hiện tại
-  const myPosts = useMemo(
-    () => posts.filter((p) => p.authorUid === user?.uid),
-    [posts, user?.uid]
-  );
+  const [cached, setCached] = useState<TravelPost[]>([]);
+  const uid = user?.uid;
+  React.useEffect(() => {
+    let mounted = true;
+    setCached([]);
+    if (uid) void cache.getByAuthor(uid).then(items => {
+      if (mounted) setCached(items);
+    }).catch(() => undefined);
+    return () => { mounted = false; };
+  }, [uid]);
+  const myPosts = useMemo(() => {
+    const mine = [...cached, ...posts].filter(p => p.authorUid === uid);
+    return [...new Map(mine.map(p => [p.id, p])).values()].sort((a,b) => b.createdAt - a.createdAt);
+  }, [cached, posts, uid]);
 
+  const selectedPost = myPosts.find(p => p.id === postId);
   const handleSignOut = async () => {
     setSigningOut(true);
     try {
       await authRepo.logout();
-    } catch (_e) {
-      // ignore
-    } finally {
       logout();
       navigate('LOGIN');
+    } catch {
+      setSigningOut(false);
+      Alert.alert('Không đăng xuất được', 'Vui lòng thử lại.');
     }
   };
 
-  const handleSaveProfile = async (data: {
-    displayName: string;
-    bio: string;
-    location: string;
-  }) => {
+  const handleSaveProfile = async (data: ProfileDraft) => {
     if (!user) return;
-    await authRepo.updateProfile({ uid: user.uid, ...data });
-    applyProfileEdit(user.uid, data);
+    await saveProfile(user.uid, data,
+      (uri, uid) => createPostImageStorage().uploadPostImage(uri, uid),
+      changes => authRepo.updateProfile(changes));
   };
 
   if (!user) {
@@ -186,9 +221,6 @@ export const ProfileScreen: React.FC = () => {
     );
   }
 
-  const avatarUri = user.avatarUrl
-    ? user.avatarUrl
-    : `${AVATAR_PLACEHOLDER}${encodeURIComponent(user.displayName)}`;
 
   return (
     <>
@@ -196,7 +228,10 @@ export const ProfileScreen: React.FC = () => {
         {/* ── Header Card ── */}
         <Card style={styles.headerCard}>
           <View style={styles.profileHeader}>
-            <Image source={{ uri: avatarUri }} style={styles.avatar} />
+            {user.avatarUrl ? <Image source={{ uri: user.avatarUrl }} style={styles.avatar} /> :
+              <View style={[styles.avatar, styles.initials]}>
+                <Text style={styles.profileName}>{user.displayName.trim().charAt(0).toUpperCase()}</Text>
+              </View>}
             <View style={{ flex: 1 }}>
               <Text style={styles.profileName}>{user.displayName}</Text>
               <Text style={styles.profileEmail} numberOfLines={1}>
@@ -224,20 +259,20 @@ export const ProfileScreen: React.FC = () => {
 
           {/* Stats */}
           <View style={styles.statsRow}>
-            <View style={styles.statBox}>
+            <TouchableOpacity style={styles.statBox} onPress={() => navigate('TRIP_DETAILS')}>
               <Text style={styles.statNum}>{trips.length}</Text>
-              <Text style={styles.statLabel}>TRIPS</Text>
-            </View>
+              <Text style={styles.statLabel}>CHUYẾN ĐI</Text>
+            </TouchableOpacity>
             <View style={styles.statDivider} />
-            <View style={styles.statBox}>
-              <Text style={styles.statNum}>{user.savedCount}</Text>
-              <Text style={styles.statLabel}>SAVED</Text>
-            </View>
+            <TouchableOpacity style={styles.statBox} onPress={() => setActiveSubTab('saved')}>
+              <Text style={styles.statNum}>{loading || error ? '–' : saved.length}</Text>
+              <Text style={styles.statLabel}>ĐÃ LƯU</Text>
+            </TouchableOpacity>
             <View style={styles.statDivider} />
-            <View style={styles.statBox}>
-              <Text style={styles.statNum}>{user.friendsCount}</Text>
-              <Text style={styles.statLabel}>FRIENDS</Text>
-            </View>
+            <TouchableOpacity style={styles.statBox} onPress={() => setActiveSubTab('posts')}>
+              <Text style={styles.statNum}>{myPosts.length}</Text>
+              <Text style={styles.statLabel}>BÀI VIẾT</Text>
+            </TouchableOpacity>
           </View>
         </Card>
 
@@ -246,13 +281,15 @@ export const ProfileScreen: React.FC = () => {
           {(['posts', 'saved', 'history'] as const).map((tab) => (
             <TouchableOpacity
               key={tab}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: activeSubTab === tab }}
               onPress={() => setActiveSubTab(tab)}
               style={[styles.subTabButton, activeSubTab === tab && styles.subTabButtonActive]}
             >
               <Text
                 style={[styles.subTabText, activeSubTab === tab && styles.subTabTextActive]}
               >
-                {tab === 'posts' ? '📸 POSTS' : tab === 'saved' ? '🔖 SAVED' : '🗺️ HISTORY'}
+                {tab === 'posts' ? 'Bài viết' : tab === 'saved' ? 'Đã lưu' : 'Lịch sử'}
               </Text>
             </TouchableOpacity>
           ))}
@@ -279,8 +316,9 @@ export const ProfileScreen: React.FC = () => {
             ) : (
               <View style={styles.photoGrid}>
                 {myPosts.map((post) => (
-                  <TouchableOpacity key={post.id} style={styles.gridTouch}>
-                    <Image source={{ uri: post.imageUrl }} style={styles.gridImage} />
+                  <TouchableOpacity key={post.id} style={styles.gridTouch} onPress={() => setPostId(post.id)}>
+                    {post.imageUrl ? <Image source={{ uri: post.imageUrl }} style={styles.gridImage} /> :
+                      <Text numberOfLines={4} style={{ padding: 10 }}>{post.caption}</Text>}
                     <View style={styles.gridOverlay}>
                       <Text style={styles.gridLikes}>❤️ {post.likesCount}</Text>
                     </View>
@@ -292,7 +330,14 @@ export const ProfileScreen: React.FC = () => {
         )}
 
         {/* ── Tab: SAVED ── */}
-        {activeSubTab === 'saved' && (
+        {activeSubTab === 'saved' && <>
+          <LibraryStatus />
+          {saved.length > 0 && <Text style={styles.emptyTitle}>Địa điểm yêu thích ({saved.length})</Text>}
+          {saved.map(item => <PlaceCard key={item.id} item={item} />)}
+          {!!notes.length && <Text style={styles.emptyTitle}>Đã đánh giá nhưng chưa lưu</Text>}
+          {notes.map(item => <PlaceCard key={item.id} item={item} />)}
+        </>}
+        {activeSubTab === 'saved' && !loading && !error && !saved.length && !notes.length && (
           <Card style={styles.emptyCard}>
             <Text style={styles.emptyIcon}>🔖</Text>
             <Text style={styles.emptyTitle}>Chưa có địa điểm nào được lưu</Text>
@@ -303,7 +348,7 @@ export const ProfileScreen: React.FC = () => {
               title="Khám phá ngay"
               variant="primary"
               size="sm"
-              onPress={() => navigate('EXPLORE')}
+              onPress={() => { usePlaceStore.getState().filter(defaultFilters); navigate('EXPLORE'); }}
               style={{ marginTop: spacing.base }}
             />
           </Card>
@@ -354,10 +399,29 @@ export const ProfileScreen: React.FC = () => {
         </TouchableOpacity>
       </View>
 
+      {!!selectedPost && (
+        <Modal animationType="slide" transparent onRequestClose={() => setPostId(undefined)}>
+          <View style={styles.modalOverlay}>
+            <ScrollView style={styles.modalSheet} contentContainerStyle={{ gap: 14, paddingBottom: 56 }}>
+              <Text style={styles.profileName}>{selectedPost.destinationTag}</Text>
+              {!!selectedPost.imageUrl && <Image source={{ uri: selectedPost.imageUrl }} style={styles.preview} />}
+              <Text style={styles.profileBio}>{selectedPost.caption}</Text>
+              <Text>{selectedPost.likesCount} lượt thích · {selectedPost.commentsCount} bình luận</Text>
+              <Button title="Xem địa điểm" onPress={() => {
+                setPostId(undefined);
+                navigate('DESTINATION_DETAILS', { title: selectedPost.destinationTag, image: selectedPost.imageUrl });
+              }} />
+              <Button title="Đóng" variant="outline" onPress={() => setPostId(undefined)} />
+            </ScrollView>
+          </View>
+        </Modal>
+      )}
+
       {/* ── Edit Modal ── */}
       {editingUid === user.uid && (
         <EditProfileModal
           key={user.uid}
+          initialAvatar={user.avatarUrl}
           initialName={user.displayName}
           initialBio={user.bio ?? ''}
           initialLocation={user.location ?? ''}
@@ -456,13 +520,13 @@ const styles = StyleSheet.create({
   },
   subTabButton: {
     flex: 1,
-    paddingVertical: 8,
+    paddingVertical: 12,
     borderRadius: radii.sm,
     alignItems: 'center',
   },
   subTabButtonActive: { backgroundColor: palette.common.white },
   subTabText: {
-    fontSize: 10,
+    fontSize: 13,
     fontWeight: typography.fontWeights.bold,
     color: palette.slate[500],
   },
@@ -534,7 +598,12 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     backgroundColor: 'rgba(0,0,0,0.4)',
   },
+  initials: { backgroundColor: '#CCFBF1', alignItems: 'center', justifyContent: 'center' },
+  photoPicker: { flexDirection: 'row', gap: 12, alignItems: 'center', paddingVertical: 10 },
+  preview: { width: '100%', height: 240, borderRadius: 14 },
   modalSheet: {
+    flexGrow: 0,
+    maxHeight: '90%',
     backgroundColor: palette.common.white,
     borderTopLeftRadius: radii['2xl'],
     borderTopRightRadius: radii['2xl'],

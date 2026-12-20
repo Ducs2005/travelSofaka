@@ -36,6 +36,14 @@ function rowToPost(row: PostCacheRow): TravelPost {
 
 /** Đọc/ghi bảng posts_cache — bộ đệm bảng tin cho chế độ ngoại tuyến */
 export class PostLocalDataSource {
+  async getByAuthor(uid: string): Promise<TravelPost[]> {
+    const db = await getDatabase();
+    const rows = await db.getAllAsync<PostCacheRow>(
+      'SELECT * FROM posts_cache WHERE author_uid = ? ORDER BY created_at DESC', [uid]
+    );
+    return rows.map(rowToPost);
+  }
+
   async getCachedPosts(): Promise<TravelPost[]> {
     const db = await getDatabase();
     const rows = await db.getAllAsync<PostCacheRow>(

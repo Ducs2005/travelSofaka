@@ -66,6 +66,7 @@ export const RootNavigator: React.FC = () => {
           <View style={styles.embeddedScreenArea}>{renderScreen()}</View>
         ) : (
           <ScrollView
+            keyboardShouldPersistTaps="handled"
             style={styles.scrollView}
             contentContainerStyle={styles.scrollContent}
             showsVerticalScrollIndicator={false}

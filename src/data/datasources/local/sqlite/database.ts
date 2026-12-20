@@ -36,6 +36,11 @@ export function writeTransaction(task: (db: SQLite.SQLiteDatabase) => Promise<vo
 export async function initDatabase(db: SQLite.SQLiteDatabase): Promise<void> {
   await db.execAsync(`
     PRAGMA foreign_keys = ON;
+    CREATE TABLE IF NOT EXISTS place_library (
+      uid TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL, image TEXT NOT NULL,
+      saved_at INTEGER NOT NULL, stars INTEGER NOT NULL, note TEXT NOT NULL,
+      PRIMARY KEY(uid, id)
+    );
     ${CREATE_TRIPS_TABLE}
     CREATE TABLE IF NOT EXISTS deleted_items (
       kind TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(kind, id)

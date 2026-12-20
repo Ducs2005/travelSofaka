@@ -10,6 +10,11 @@ export const NavigationProvider: React.FC<{ children: ReactNode }> = ({ children
   const currentRoute = history[history.length - 1];
 
   const navigate = (screen: ScreenName, params: Record<string, any> = {}) => {
+    if (screen === 'LOGIN') {
+      setActiveTab('home');
+      setHistory([{ name: 'LOGIN' }]);
+      return;
+    }
     // Sync active tab when navigating to a tab screen
     if (screen === 'HOME') setActiveTab('home');
     else if (screen === 'EXPLORE') setActiveTab('explore');
