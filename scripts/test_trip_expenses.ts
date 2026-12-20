@@ -1,0 +1,189 @@
+/// <reference types="node" />
+import { strict as assert } from 'node:assert';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { test } from 'node:test';
+import type { ExpenseItem } from '../src/domain/entities/expense';
+import type { TripPlan } from '../src/domain/entities/trip';
+import type { UserProfile } from '../src/domain/entities/user';
+import { useAuthStore } from '../src/presentation/stores/authStore';
+
+const dir = mkdtempSync(join(tmpdir(), 'trip-expenses-'));
+const file = join(dir, 'test.db');
+let db = new DatabaseSync(file);
+type Args = (string | number | null)[];
+const sqlite = {
+  execAsync: async (sql: string) => db.exec(sql),
+  runAsync: async (sql: string, args: Args = []) => db.prepare(sql).run(...args),
+  getAllAsync: async (sql: string, args: Args = []) => db.prepare(sql).all(...args),
+  getFirstAsync: async (sql: string, args: Args = []) => db.prepare(sql).get(...args),
+  async withExclusiveTransactionAsync(task: (tx: unknown) => Promise<void>) {
+    db.exec('BEGIN');
+    try {
+      await task(sqlite);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
+  },
+};
+
+// Use the app's database initialization, queries, repositories and stores.
+// Only native APIs, network services and the background sender are substituted.
+function stub(name: string, exports: object) {
+  const filename = require.resolve(name);
+  require.cache[filename] = { filename, loaded: true, exports } as NodeModule;
+}
+const base = '../src/data/datasources/';
+const auth = { currentUser: { uid: 'alice' } };
+let fetchExpenses: (id: string) => Promise<ExpenseItem[]> = async () => [];
+let remoteTrips: TripPlan[] = [];
+stub('expo-sqlite', { openDatabaseAsync: async () => sqlite });
+stub('../src/core/firebase/firebaseConfig', { auth });
+stub(base + 'sync', { syncEngine: { syncNow: async () => {} } });
+stub(base + 'remote/firestore/TripRemoteDataSource', {
+  TripRemoteDataSource: class { async getTrips() { return remoteTrips; } },
+});
+stub(base + 'remote/firestore/ExpenseRemoteDataSource', {
+  ExpenseRemoteDataSource: class { getExpensesByTrip(id: string) { return fetchExpenses(id); } },
+});
+stub(base + 'remote/ai/gemini_itinerary', {
+  generateGeminiItinerary: async () => [
+    { id: 'day-one', dayIndex: 1, time: '09:00', title: 'Walk' },
+  ],
+});
+stub(base + 'remote/ocr/MLKitOCRDataSource', {
+  MLKitOCRDataSource: class { async recognizeText() { return { text: 'Cafe\nTotal: 185000 VND' }; } },
+});
+const { useTripStore } = require('../src/presentation/stores/tripStore') as
+  typeof import('../src/presentation/stores/tripStore');
+const { useExpenseStore } = require('../src/presentation/stores/expenseStore') as
+  typeof import('../src/presentation/stores/expenseStore');
+const trips = useTripStore.getState;
+const expenses = useExpenseStore.getState;
+const settle = () => new Promise<void>(resolve => setImmediate(resolve));
+async function login(uid: string) {
+  auth.currentUser = { uid };
+  useAuthStore.getState().setUser({ uid } as UserProfile);
+  await settle();
+}
+const draft = {
+  title: 'A', destinations: ['Hội An'], startDate: 'Dec 20, 2026',
+  endDate: 'Dec 21, 2026', budgetTotal: 1000000,
+};
+const bill = {
+  merchantName: 'Cafe', amount: 185000, category: 'FOOD' as const,
+  isFromOCR: true, date: '20/12/2026', splitMemberUids: ['alice'],
+};
+
+test('Trip and receipt lifecycle on disk', async t => {
+  t.after(() => { db.close(); rmSync(dir, { recursive: true }); });
+  await login('alice');
+  assert.equal(trips().activeTrip, null);
+  await trips().savePlan(draft);
+  await settle();
+  const a = trips().activeTrip!.id;
+  const input = { ...bill, tripId: a };
+  await t.test('empty trip, missing date, invalid amount and rapid double save', async () => {
+    assert.equal(expenses().totalSpent, 0);
+    const scan = await expenses().scanReceipt('file:///receipt.jpg');
+    assert.equal(scan.date, '');
+    await assert.rejects(expenses().addExpense({ ...input, date: '' }));
+    await assert.rejects(expenses().addExpense({ ...input, date: '31/02/2026' }));
+    await assert.rejects(expenses().addExpense({ ...input, splitMemberUids: ['bob'] }));
+    await assert.rejects(expenses().addExpense({ ...input, amount: 0 }));
+    await assert.rejects(expenses().addExpense({ ...input, amount: -1 }));
+    const result = await Promise.allSettled([expenses().addExpense(input), expenses().addExpense(input)]);
+    assert.equal(result.filter(r => r.status === 'fulfilled').length, 1);
+    assert.equal(expenses().remainingBudget, 815000);
+    assert.equal(trips().activeTrip!.spentTotal, 185000);
+    await assert.rejects(expenses().addExpense(input));
+    const rows = db.prepare("SELECT payload_json FROM sync_queue WHERE table_name='expenses'").all();
+    assert.equal(rows.length, 1);
+    assert.equal(JSON.parse(String(rows[0].payload_json)).tripId, a);
+  });
+  await expenses().scanReceipt('file:///second.jpg');
+  await trips().savePlan({ ...draft, title: 'B', budgetTotal: 0 }, undefined, { days: 2, preferences: '' });
+  await settle();
+  const b = trips().activeTrip!.id;
+  await t.test('AI creates B without inheriting A or its scan', async () => {
+    assert.notEqual(a, b);
+    assert.equal(trips().activeTrip!.activities[0].tripId, b);
+    assert.equal(expenses().totalSpent, 0);
+    assert.equal(expenses().budgetUsagePercentage, 0);
+    await assert.rejects(expenses().addExpense(input));
+    await assert.rejects(expenses().addExpense({ ...input, tripId: b }));
+  });
+  await t.test('edit, switch, close and reopen with foreign keys enabled', async () => {
+    await trips().selectTrip(a);
+    await settle();
+    await trips().savePlan({ ...draft, title: 'A edited' }, a);
+    await settle();
+    assert.equal(trips().trips.length, 2);
+    db.close();
+    db = new DatabaseSync(file);
+    db.exec('PRAGMA foreign_keys=ON');
+    await trips().restore();
+    await settle();
+    assert.equal(trips().activeTrip?.title, 'A edited');
+    assert.equal(expenses().expenses.length, 1);
+    assert.equal(expenses().remainingBudget, 815000);
+    assert.equal(trips().activeTrip?.spentTotal, 185000);
+  });
+  await t.test('late A response cannot replace B, cached and pending expenses coexist', async () => {
+    const cloud = { ...input, id: 'cloud', amount: 1000, createdAt: 1, isSynced: true };
+    let release!: (items: ExpenseItem[]) => void;
+    fetchExpenses = id => id === a ? new Promise(resolve => { release = resolve; }) : Promise.resolve([]);
+    await trips().selectTrip(a);
+    await settle();
+    await trips().selectTrip(b);
+    await settle();
+    release([cloud]);
+    await settle();
+    assert.equal(expenses().totalSpent, 0);
+    fetchExpenses = async id => id === a ? [cloud] : [];
+    await trips().selectTrip(a);
+    await settle();
+    assert.equal(expenses().totalSpent, 186000);
+    assert.equal(db.prepare('SELECT spent_total FROM trips WHERE id=?').get(a)?.spent_total, 186000);
+  });
+  await t.test('queue failure rolls back local insert and unlocks save', async () => {
+    db.exec("CREATE TRIGGER fail_queue BEFORE INSERT ON sync_queue BEGIN SELECT RAISE(ABORT,'queue error'); END");
+    await expenses().scanReceipt('file:///third.jpg');
+    await assert.rejects(expenses().addExpense(input), /queue error/);
+    assert.equal(expenses().isSaving, false);
+    assert.equal(db.prepare('SELECT count(*) AS n FROM expenses').get()?.n, 2);
+    db.exec('DROP TRIGGER fail_queue');
+  });
+  await t.test('manual expense on B stays separate even when switching back', async () => {
+    await trips().selectTrip(b);
+    await settle();
+    expenses().startManualEntry();
+    await expenses().addExpense({ ...input, tripId: b, isFromOCR: false, amount: 50000 });
+    assert.equal(expenses().totalSpent, 50000);
+    assert.equal(expenses().budgetUsagePercentage, 0);
+    assert.equal(expenses().expenses[0].isFromOCR, false);
+    await trips().selectTrip(a);
+    await settle();
+    assert.equal(expenses().totalSpent, 186000);
+  });
+  await t.test('logout clears data, shared trip selection belongs to each user', async () => {
+    useAuthStore.getState().logout();
+    assert.equal(expenses().expenses.length, 0);
+    await login('bob');
+    assert.equal(trips().trips.length, 0);
+    remoteTrips = [{ ...draft, id: 'shared', joinedMemberUids: ['bob', 'alice'], creatorUid: 'bob',
+      createdAt: Date.now(), spentTotal: 0, activities: [], isSynced: true }];
+    await trips().restore();
+    await settle();
+    await trips().selectTrip('shared');
+    await settle();
+    await login('alice');
+    assert.equal(trips().activeTrip?.id, a);
+    assert.equal(trips().trips.length, 3);
+    assert.equal(expenses().totalSpent, 186000);
+  });
+});

@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import { useTripStore } from '../stores/tripStore';
+import { useAppNavigation } from '../navigation/NavigationContext';
+import React from 'react';
 import {
   View,
   Text,
@@ -6,7 +8,7 @@ import {
   Image,
   TouchableOpacity,
   ScrollView,
-  Alert,
+  Share,
   Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -36,23 +38,21 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
   const topInset = Math.max(insets.top, Platform.OS === 'ios' ? 44 : 20);
 
   const {
-    expenses,
+    expenses, remainingBudget, isLoading, error, startManualEntry,
     totalBudget,
     totalSpent,
     budgetUsagePercentage,
     budgetStatusColor,
   } = useExpenseStore();
 
-  const [shareSuccess, setShareSuccess] = useState(false);
-
+  const { activeTrip, trips, selectTrip, isLoading: busy, error: tripError } = useTripStore();
+  const { navigate } = useAppNavigation();
+  const createTrip = () => navigate('TRIP_PLANNER', { newTrip: true });
   const handleShareTrip = () => {
-    setShareSuccess(true);
-    setTimeout(() => setShareSuccess(false), 2500);
-    Alert.alert(
-      'Liên kết chuyến đi',
-      'Đã sao chép liên kết chuyến đi: https://trip.travelsofaka.app/danang-hoian\nBạn bè có thể xem và tham gia chia bill.',
-      [{ text: 'Đóng' }]
-    );
+    if (activeTrip) void Share.share({
+      message: [activeTrip.title, activeTrip.startDate + ' – ' + activeTrip.endDate,
+        ...activeTrip.activities.map(a => a.time + ' · ' + a.title)].join('\n'),
+    }).catch(console.warn);
   };
 
   const renderMonochromeCategoryIcon = (category: string) => {
@@ -74,6 +74,16 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
   return (
     <View style={styles.screenContainer}>
       <ScrollView style={styles.scrollArea} showsVerticalScrollIndicator={false}>
+        {!activeTrip && (
+          <View style={[styles.contentPadding, { marginTop: topInset + 20 }]}>
+            <Text style={styles.dailyScheduleTitle}>{busy ? 'Đang tải…' : 'Chuyến đi của bạn'}</Text>
+            <Text style={styles.activityDesc}>{tripError || 'Tạo chuyến đi để lên lịch và theo dõi chi phí.'}</Text>
+            <TouchableOpacity disabled={busy} style={styles.coralScanBtn} onPress={createTrip}>
+              <Text style={styles.coralScanBtnText}>+ Tạo chuyến đi</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+        {activeTrip && <>
         {/* HERO IMAGE HEADER (Supports Notch / Dynamic Island Safe Insets) */}
         <View style={[styles.heroContainer, { height: 180 + topInset }]}>
           <Image
@@ -90,7 +100,7 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
                 onPress={onEditPlan}
                 activeOpacity={0.8}
               >
-                <Text style={styles.blurPillText}>← Edit Plan</Text>
+                <Text style={styles.blurPillText}>Sửa lịch</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -100,16 +110,16 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
               >
                 <ShareIcon size={13} color="#FFFFFF" />
                 <Text style={styles.tealPillText}>
-                  {shareSuccess ? 'Copied' : 'Share Trip'}
+                  Chia sẻ
                 </Text>
               </TouchableOpacity>
             </View>
 
             {/* Title & Metadata on Image */}
             <View style={styles.heroBottomContent}>
-              <Text style={styles.heroTitle}>Da Nang – Hoi An Summer Squad</Text>
+              <Text style={styles.heroTitle}>{activeTrip.title}</Text>
               <Text style={styles.heroSubtitle}>
-                Oct 24 – Oct 26 • 4 Friends Joined
+                {activeTrip.startDate} – {activeTrip.endDate} • {activeTrip.joinedMemberUids.length} thành viên
               </Text>
             </View>
           </View>
@@ -117,25 +127,44 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
 
         {/* BODY CARDS */}
         <View style={styles.contentPadding}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tripRow}>
+            <TouchableOpacity style={styles.tripChip} onPress={createTrip} disabled={busy}>
+              <Text style={styles.dayHeaderTeal}>+ Tạo mới</Text>
+            </TouchableOpacity>
+            {trips.map(trip => (
+              <TouchableOpacity key={trip.id} disabled={busy || trip.id === activeTrip.id}
+                accessibilityState={{ selected: trip.id === activeTrip.id }}
+                style={[styles.tripChip, trip.id === activeTrip.id && styles.selectedChip]}
+                onPress={() => void selectTrip(trip.id)}>
+                <Text style={styles.dayHeaderTeal}>{trip.title}</Text>
+                <Text>{trip.startDate}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+          {(error || tripError) && <Text style={styles.dayHeaderCoral}>{error || tripError}</Text>}
           {/* CARD 1: GROUP EXPENSE SUMMARY */}
           <View style={styles.card}>
             <View style={styles.summaryTopRow}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.overlineLabel}>GROUP EXPENSE SUMMARY</Text>
+                <Text style={styles.overlineLabel}>{isLoading ? "Đang tải…" : "ĐÃ CHI"}</Text>
                 <Text style={styles.spentAmountText}>
                   {totalSpent.toLocaleString()} VND
                 </Text>
                 <Text style={styles.budgetText}>
-                  of {totalBudget.toLocaleString()} VND budget
+                  / {totalBudget.toLocaleString()} VND
+                </Text>
+                <Text style={styles.budgetText}>
+                  {totalSpent > totalBudget ? 'Vượt ' + (totalSpent - totalBudget).toLocaleString() : 'Còn ' + remainingBudget.toLocaleString()} VND
                 </Text>
               </View>
 
               <TouchableOpacity
+                disabled={busy || isLoading}
                 style={styles.coralScanBtn}
                 onPress={onScanReceipt}
                 activeOpacity={0.85}
               >
-                <Text style={styles.coralScanBtnText}>Scan Receipt</Text>
+                <Text style={styles.coralScanBtnText}>Quét hóa đơn</Text>
               </TouchableOpacity>
             </View>
 
@@ -145,21 +174,26 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
                 style={[
                   styles.progressBarFill,
                   {
-                    width: `${Math.min(100, Math.max(4, budgetUsagePercentage))}%`,
+                    width: `${Math.min(100, Math.max(0, budgetUsagePercentage))}%`,
                     backgroundColor: budgetStatusColor || '#0D9488',
                   },
                 ]}
               />
             </View>
 
-            {/* Recent Expenses List with Clean Monochrome Icons */}
+            <TouchableOpacity disabled={busy || isLoading} onPress={() => {
+              startManualEntry();
+              navigate('OCR_REVIEW', { manual: true });
+            }}>
+              <Text style={styles.dayHeaderTeal}>+ Nhập chi phí thủ công</Text>
+            </TouchableOpacity>
             <View style={styles.expensesList}>
-              {expenses.slice(0, 3).map((item) => (
+              {expenses.map((item) => (
                 <View key={item.id} style={styles.expenseItemRow}>
                   <View style={styles.expenseLeft}>
                     {renderMonochromeCategoryIcon(item.category)}
                     <Text style={styles.expenseNameText}>
-                      {item.merchantName}
+                      {item.merchantName} · {item.date}
                     </Text>
                   </View>
 
@@ -178,23 +212,18 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
 
           {/* CARD 2: DAILY SCHEDULE */}
           <View style={styles.card}>
-            <Text style={styles.dailyScheduleTitle}>Daily Schedule</Text>
+            <Text style={styles.dailyScheduleTitle}>Lịch trình</Text>
 
-            <View style={styles.scheduleSection}>
-              <Text style={styles.dayHeaderTeal}>DAY 1 • DA NANG</Text>
-              <Text style={styles.activityDesc}>
-                09:00 AM — My Khe Beach & Specialty Coffee
-              </Text>
-            </View>
-
-            <View style={styles.scheduleSection}>
-              <Text style={styles.dayHeaderCoral}>DAY 2 • HOI AN</Text>
-              <Text style={styles.activityDesc}>
-                07:00 PM — Ancient Town Lantern Boat
-              </Text>
-            </View>
+            {activeTrip.activities.length === 0 && <Text style={styles.activityDesc}>Chưa có hoạt động. Chọn Sửa lịch để thêm.</Text>}
+            {activeTrip.activities.map(a => (
+              <View key={a.id} style={styles.scheduleSection}>
+                <Text style={styles.dayHeaderTeal}>Ngày {a.dayIndex} · {a.time}</Text>
+                <Text style={styles.activityDesc}>{a.title}</Text>
+              </View>
+            ))}
           </View>
         </View>
+        </>}
       </ScrollView>
 
       {/* BOTTOM NAV BAR WITH ACTIVE TRIPS */}
@@ -204,6 +233,9 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
 };
 
 const styles = StyleSheet.create({
+  tripRow: { gap: 8, paddingBottom: 14 },
+  tripChip: { padding: 12, borderRadius: 12, backgroundColor: '#fff', justifyContent: 'center' },
+  selectedChip: { backgroundColor: '#CCFBF1', borderColor: '#0D9488', borderWidth: 1 },
   screenContainer: {
     flex: 1,
     backgroundColor: '#FFFFFF',

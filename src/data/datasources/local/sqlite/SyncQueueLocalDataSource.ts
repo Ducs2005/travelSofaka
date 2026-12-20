@@ -16,7 +16,8 @@ export class SyncQueueLocalDataSource {
   async enqueue(
     tableName: SyncTableName,
     action: SyncAction,
-    payload: object
+    payload: object,
+    transaction?: Awaited<ReturnType<typeof getDatabase>>
   ): Promise<SyncQueueItem> {
     const item: SyncQueueItem = {
       id: `${tableName}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
@@ -27,7 +28,7 @@ export class SyncQueueLocalDataSource {
       retryCount: 0,
     };
 
-    const db = await getDatabase();
+    const db = transaction ?? await getDatabase();
     await db.runAsync(
       `INSERT OR REPLACE INTO sync_queue (id, table_name, action, payload_json, created_at, retry_count)
       VALUES (?, ?, ?, ?, ?, ?)`,

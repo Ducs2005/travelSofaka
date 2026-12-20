@@ -8,11 +8,15 @@ import { Activity } from '@/domain/entities/activity';
 
 export const TripPlannerScreen: React.FC = () => {
   const { goBack, navigate, params } = useAppNavigation();
-  const { activeTrip, selectedDayIndex, setSelectedDayIndex, addActivity, updateActivity, removeActivity, saveActiveTrip, generateItinerary, isLoading, updateTrip } = useTripStore();
+  const { activeTrip: current, selectedDayIndex, setSelectedDayIndex, addActivity, updateActivity, removeActivity, savePlan, isLoading } = useTripStore();
+  const [editId] = useState<string | undefined>(params.newTrip || params.destinationTitle ? undefined : current?.id);
+  const activeTrip = current?.id === editId ? current : null;
   const [newActivityTitle, setNewActivityTitle] = useState('');
-  const [tripTitle, setTripTitle] = useState(params.destinationTitle ? `${params.destinationTitle} Summer Squad` : activeTrip?.title ?? 'Da Nang – Hoi An Summer Squad');
-  const [destination, setDestination] = useState(params.destinationTitle ?? activeTrip?.destinations.join(', ') ?? 'Da Nang');
-  const [days, setDays] = useState('3');
+  const [tripTitle, setTripTitle] = useState(params.destinationTitle ? `${params.destinationTitle} Summer Squad` : activeTrip?.title ?? '');
+  const [destination, setDestination] = useState<string>(params.destinationTitle ?? activeTrip?.destinations.join(', ') ?? '');
+  const [days, setDays] = useState(activeTrip
+    ? String(Math.max(1, Math.round((Date.parse(activeTrip.endDate) - Date.parse(activeTrip.startDate)) / 86400000) + 1))
+    : '3');
   const [budget, setBudget] = useState(String(activeTrip?.budgetTotal ?? 3000000));
   const [startDate, setStartDate] = useState(activeTrip?.startDate ?? new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }));
   const [preferences, setPreferences] = useState('Ẩm thực địa phương, văn hóa và thiên nhiên');
@@ -39,42 +43,29 @@ export const TripPlannerScreen: React.FC = () => {
     }
   };
 
-  const handleSaveTrip = async () => {
-    const dayCount = Number(days);
-    const parsedStartDate = new Date(startDate);
-    if (!tripTitle.trim() || !destination.trim() || !Number(budget.replace(/[\s,]/g, '')) || !Number.isInteger(dayCount) || dayCount < 1 || dayCount > 14 || Number.isNaN(parsedStartDate.getTime())) {
-      Alert.alert('Thiếu thông tin', 'Kiểm tra tên chuyến đi, điểm đến, ngày khởi hành, số ngày và ngân sách.');
+  const save = async (withAI: boolean) => {
+    if (isLoading) return;
+    const count = Number(days);
+    const amount = Number(budget.replace(/[\s,]/g, ''));
+    const start = new Date(startDate);
+    const destinations = Array.from(new Set(destination.split(',').map(item => item.trim()).filter(Boolean)));
+    if (!tripTitle.trim() || !destinations.length || !Number.isSafeInteger(amount) || amount <= 0 ||
+        !Number.isInteger(count) || count < 1 || count > 14 || Number.isNaN(start.getTime())) {
+      setPlannerError('Kiểm tra tên, điểm đến, ngày khởi hành, số ngày (1–14) và ngân sách dương.');
       return;
     }
-    const parsedEndDate = new Date(parsedStartDate);
-    parsedEndDate.setDate(parsedEndDate.getDate() + dayCount - 1);
-    updateTrip({
-      title: tripTitle.trim(),
-      destinations: destination.split(',').map((item: string) => item.trim()).filter(Boolean),
-      budgetTotal: Number(budget.replace(/[\s,]/g, '')),
-      startDate: parsedStartDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-      endDate: parsedEndDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-    });
-    try {
-      await saveActiveTrip();
-      Alert.alert('Đã lưu', 'Chuyến đi đã được lưu trên thiết bị và đồng bộ nếu có mạng.');
-    } catch {
-      Alert.alert('Lưu chưa thành công', 'Không thể lưu chuyến đi vào bộ nhớ thiết bị.');
-    }
-  };
-
-  const handleGenerateItinerary = async () => {
-    const dayCount = Number(days);
-    const budgetAmount = Number(budget.replace(/[\s,]/g, ''));
-    if (!tripTitle.trim() || !destination.trim() || !Number.isInteger(dayCount) || dayCount < 1 || dayCount > 14 || budgetAmount <= 0 || Number.isNaN(new Date(startDate).getTime())) {
-      setPlannerError('Nhập tên chuyến đi, điểm đến, ngày khởi hành hợp lệ, 1–14 ngày và ngân sách lớn hơn 0.');
-      return;
-    }
+    const end = new Date(start);
+    end.setDate(end.getDate() + count - 1);
+    const format = (date: Date) => date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
     setPlannerError('');
     try {
-      await generateItinerary(destination.trim().split(',')[0], dayCount, budgetAmount, preferences, tripTitle.trim(), startDate);
+      await savePlan({
+        title: tripTitle.trim(), destinations, budgetTotal: amount,
+        startDate: format(start), endDate: format(end),
+      }, editId, withAI ? { days: count, preferences } : undefined);
+      navigate('TRIP_DETAILS');
     } catch (error) {
-      setPlannerError(error instanceof Error ? error.message : 'Không thể tạo lịch trình. Vui lòng thử lại.');
+      setPlannerError(error instanceof Error ? error.message : 'Không lưu được chuyến đi.');
     }
   };
 
@@ -107,8 +98,8 @@ export const TripPlannerScreen: React.FC = () => {
         <TouchableOpacity onPress={goBack}>
           <Text style={styles.backBtnText}>← Back</Text>
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Trip Planner</Text>
-        <TouchableOpacity onPress={handleSaveTrip}>
+        <Text style={styles.headerTitle}>{editId ? 'Sửa chuyến đi' : 'Tạo chuyến đi'}</Text>
+        <TouchableOpacity disabled={isLoading} onPress={() => void save(false)}>
           <Text style={styles.saveBtnText}>Save</Text>
         </TouchableOpacity>
       </View>
@@ -128,7 +119,7 @@ export const TripPlannerScreen: React.FC = () => {
           </View>
 
           <Input label="PREFERENCES" value={preferences} onChangeText={setPreferences} multiline placeholder="Ẩm thực, thiên nhiên..." />
-          <Button title={isLoading ? 'Đang tạo lịch trình…' : '✨ Generate itinerary with AI'} variant="primary" isLoading={isLoading} onPress={handleGenerateItinerary} />
+          <Button title={isLoading ? 'Đang tạo lịch trình…' : '✨ Generate itinerary with AI'} variant="primary" isLoading={isLoading} onPress={() => void save(true)} />
           {plannerError ? <Text style={styles.errorText}>{plannerError}</Text> : <Text style={styles.helperText}>Cần EXPO_PUBLIC_GEMINI_API_KEY để gọi Gemini.</Text>}
 
           <View style={styles.badgeRow}>
@@ -136,6 +127,7 @@ export const TripPlannerScreen: React.FC = () => {
           </View>
         </Card>
 
+        {activeTrip && <>
         {/* Day Selector */}
         <View style={styles.daySelector}>
           {Array.from({ length: visibleDayCount }, (_, index) => index + 1).map((day) => (
@@ -198,12 +190,12 @@ export const TripPlannerScreen: React.FC = () => {
           />
         </Card>
 
-        {/* Big Dashboard Button */}
+        </>}
         <Button
-          title="Open Trip Itinerary Dashboard →"
+          title={isLoading ? "Đang lưu…" : "Lưu và mở chuyến đi"}
           variant="secondary"
           size="lg"
-          onPress={() => navigate('TRIP_DETAILS')}
+          onPress={() => void save(false)}
           style={{ marginTop: spacing.base }}
         />
       </ScrollView>

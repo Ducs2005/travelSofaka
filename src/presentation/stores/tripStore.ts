@@ -5,164 +5,129 @@ import { TripRepositoryImpl } from '@/data/repositories/TripRepositoryImpl';
 import { GenerateAIItineraryUseCase } from '@/domain/usecases/trip/TripUseCases';
 import { useAuthStore } from '@/presentation/stores/authStore';
 
+import { useExpenseStore } from './expenseStore';
+
 const tripRepository = new TripRepositoryImpl();
 const generateAIItinerary = new GenerateAIItineraryUseCase(tripRepository);
 
+type Draft = Pick<TripPlan, 'title' | 'destinations' | 'startDate' | 'endDate' | 'budgetTotal'>;
 interface TripState {
   activeTrip: TripPlan | null;
   trips: TripPlan[];
   selectedDayIndex: number;
   isLoading: boolean;
-
-  // Actions
-  setActiveTrip: (trip: TripPlan | null) => void;
+  error: string | null;
+  restore: () => Promise<void>;
+  selectTrip: (id: string) => Promise<void>;
   setSelectedDayIndex: (index: number) => void;
   addActivity: (activity: Activity) => Promise<void>;
   updateActivity: (activity: Activity) => Promise<void>;
   removeActivity: (activityId: string) => Promise<void>;
-  saveActiveTrip: () => Promise<void>;
-  generateItinerary: (destination: string, days: number, budget: number, preferences: string, title?: string, startDate?: string) => Promise<void>;
-  updateTrip: (updates: Partial<TripPlan>) => void;
+  savePlan: (draft: Draft, editId?: string, ai?: { days: number; preferences: string }) => Promise<void>;
 }
 
-export const useTripStore = create<TripState>((set, get) => ({
-  activeTrip: {
-    id: 'trip_danang_hoian_01',
-    creatorUid: 'user_viet_tran',
-    title: 'Da Nang – Hoi An Summer Squad',
-    destinations: ['Da Nang', 'Hoi An'],
-    startDate: 'Oct 24, 2026',
-    endDate: 'Oct 26, 2026',
-    budgetTotal: 6000000,
-    spentTotal: 2635000,
-    joinedMemberUids: ['user_viet_tran', 'user_duc_pham', 'user_tu_le', 'user_lam_nguyen'],
-    isActive: true,
-    isSynced: true,
-    createdAt: Date.now(),
-    activities: [
-      {
-        id: 'act_1',
-        tripId: 'trip_danang_hoian_01',
-        dayIndex: 1,
-        time: '09:00 AM',
-        title: 'Arrive in Da Nang & Beach Coffee',
-        locationName: 'My Khe Beach',
-        estimatedCost: 150000,
-      },
-      {
-        id: 'act_2',
-        tripId: 'trip_danang_hoian_01',
-        dayIndex: 1,
-        time: '04:30 PM',
-        title: 'Son Tra Peninsula Scooter Ride',
-        locationName: 'Son Tra',
-        estimatedCost: 120000,
-      },
-      {
-        id: 'act_3',
-        tripId: 'trip_danang_hoian_01',
-        dayIndex: 1,
-        time: '07:30 PM',
-        title: 'Helio Night Market Seafood',
-        locationName: 'Helio Center',
-        estimatedCost: 350000,
-      },
-      {
-        id: 'act_4',
-        tripId: 'trip_danang_hoian_01',
-        dayIndex: 2,
-        time: '07:00 PM',
-        title: 'Ancient Town Lantern Boat',
-        locationName: 'Hoi An',
-        estimatedCost: 200000,
-      },
-    ],
-  },
-  trips: [],
-  selectedDayIndex: 1,
-  isLoading: false,
+let session = 0;
+const currentUid = () => useAuthStore.getState().user?.uid;
 
-  setActiveTrip: (trip) => set({ activeTrip: trip }),
-  setSelectedDayIndex: (index) => set({ selectedDayIndex: index }),
-  addActivity: async (activity) => {
-    const trip = get().activeTrip;
-    if (!trip) return;
-    const savedTrip = await tripRepository.saveTrip({
-      ...trip,
-      activities: [...trip.activities, { ...activity, tripId: trip.id }],
-    });
-    set((state) => ({
-      activeTrip: savedTrip,
-      trips: [savedTrip, ...state.trips.filter((item) => item.id !== savedTrip.id)],
-    }));
-  },
-  updateActivity: async (activity) => {
-    const trip = get().activeTrip;
-    if (!trip) return;
-    const savedTrip = await tripRepository.saveTrip({
-      ...trip,
-      activities: trip.activities.map((item) => item.id === activity.id ? { ...activity, tripId: trip.id } : item),
-    });
-    set((state) => ({
-      activeTrip: savedTrip,
-      trips: [savedTrip, ...state.trips.filter((item) => item.id !== savedTrip.id)],
-    }));
-  },
-  removeActivity: async (activityId) => {
-    const trip = get().activeTrip;
-    if (!trip) return;
-    const savedTrip = await tripRepository.saveTrip({
-      ...trip,
-      activities: trip.activities.filter((item) => item.id !== activityId),
-    });
-    set((state) => ({
-      activeTrip: savedTrip,
-      trips: [savedTrip, ...state.trips.filter((item) => item.id !== savedTrip.id)],
-    }));
-  },
-  saveActiveTrip: async () => {
-    const trip = get().activeTrip;
-    if (!trip) return;
-    const savedTrip = await tripRepository.saveTrip(trip);
-    set((state) => ({
-      activeTrip: savedTrip,
-      trips: [savedTrip, ...state.trips.filter((item) => item.id !== savedTrip.id)],
-    }));
-  },
-  generateItinerary: async (destination, days, budget, preferences, title, startDate) => {
-    set({ isLoading: true });
+export const useTripStore = create<TripState>((set, get) => {
+  function activate(activeTrip: TripPlan | null, trips: TripPlan[]) {
+    const selectedDayIndex = activeTrip?.id === get().activeTrip?.id ? get().selectedDayIndex : 1;
+    const list = trips.map(t => ({ ...t, isActive: t.id === activeTrip?.id }));
+    set({ activeTrip: list.find(t => t.isActive) ?? null, trips: list, selectedDayIndex });
+    void useExpenseStore.getState().openTrip(activeTrip);
+  }
+
+  async function write(operation: () => Promise<TripPlan>) {
+    if (get().isLoading) throw Error('Đang xử lý chuyến đi.');
+    const token = session;
+    set({ isLoading: true, error: null });
     try {
-      const activities = await generateAIItinerary.execute(destination, days, budget, preferences);
-      const currentTrip = get().activeTrip;
-      const tripId = currentTrip?.id ?? `trip_${Date.now()}`;
-      const currentUid = useAuthStore.getState().user?.uid ?? currentTrip?.creatorUid ?? 'user_duc_pham';
-      const start = startDate ? new Date(startDate) : new Date();
-      const endDate = new Date(start);
-      endDate.setDate(endDate.getDate() + days - 1);
-      const trip: TripPlan = {
-        id: tripId,
-        creatorUid: currentUid,
-        title: title?.trim() || `${days}-day trip to ${destination}`,
-        destinations: [destination],
-        startDate: start.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-        endDate: endDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-        budgetTotal: budget,
-        spentTotal: currentTrip?.spentTotal ?? 0,
-        joinedMemberUids: Array.from(new Set([...(currentTrip?.joinedMemberUids ?? []), currentUid])),
-        activities: activities.map((activity) => ({ ...activity, tripId })),
-        isActive: true,
-        isSynced: false,
-        createdAt: currentTrip?.createdAt ?? Date.now(),
-      };
-      const savedTrip = await tripRepository.saveTrip(trip);
-      set((state) => ({
-        activeTrip: savedTrip,
-        trips: [savedTrip, ...state.trips.filter((item) => item.id !== savedTrip.id)],
-        selectedDayIndex: 1,
-      }));
+      const trip = await operation();
+      if (token !== session) throw Error('Tài khoản đã thay đổi.');
+      activate(trip, [trip, ...get().trips.filter(item => item.id !== trip.id)]);
     } finally {
-      set({ isLoading: false });
+      if (token === session) set({ isLoading: false });
     }
-  },
-  updateTrip: (updates) => set((state) => state.activeTrip ? { activeTrip: { ...state.activeTrip, ...updates } } : state),
-}));
+  }
+
+  function changeActivities(change: (items: Activity[]) => Activity[]) {
+    return write(async () => {
+      const trip = get().activeTrip;
+      if (!trip) throw Error('Hãy chọn chuyến đi.');
+      return tripRepository.saveTrip({ ...trip, activities: change(trip.activities) });
+    });
+  }
+
+  return {
+    activeTrip: null, trips: [], selectedDayIndex: 1, isLoading: false, error: null,
+    restore: async () => {
+      const token = ++session;
+      const uid = currentUid();
+      activate(null, []);
+      set({ isLoading: !!uid, error: null });
+      if (!uid) return;
+      try {
+        const cached = await tripRepository.getLocalTrips(uid);
+        if (token !== session) return;
+        activate(cached[0] ?? null, cached);
+        set({ isLoading: false });
+        const trips = await tripRepository.getTrips(uid);
+        if (token !== session) return;
+        const known = new Set(get().trips.map(t => t.id));
+        const merged = [...get().trips, ...trips.filter(t => !known.has(t.id))];
+        if (!get().activeTrip && !get().isLoading) activate(merged[0] ?? null, merged);
+        else set({ trips: merged });
+      } catch {
+        if (token === session) set({ isLoading: false, error: 'Không tải được chuyến đi.' });
+      }
+    },
+    selectTrip: async id => {
+      const uid = currentUid();
+      const trip = get().trips.find(t => t.id === id);
+      if (!uid || !trip || get().isLoading) return;
+      const token = session;
+      set({ isLoading: true, error: null });
+      try {
+        await tripRepository.selectTrip(uid, id);
+        if (token === session) activate(trip, get().trips);
+      } catch {
+        if (token === session) set({ error: 'Không mở được chuyến đi.' });
+      } finally {
+        if (token === session) set({ isLoading: false });
+      }
+    },
+    setSelectedDayIndex: selectedDayIndex => set({ selectedDayIndex }),
+    addActivity: activity => changeActivities(items => [...items, activity]),
+    updateActivity: activity => changeActivities(items => items.map(a => a.id === activity.id ? activity : a)),
+    removeActivity: id => changeActivities(items => items.filter(a => a.id !== id)),
+    savePlan: (draft, editId, ai) => write(async () => {
+      const uid = currentUid();
+      const token = session;
+      const existing = editId ? get().activeTrip : null;
+      if (!uid || (editId && existing?.id !== editId)) throw Error('Hãy chọn lại chuyến đi.');
+      if (!Number.isSafeInteger(draft.budgetTotal) || draft.budgetTotal < 0 || !draft.destinations.length)
+        throw Error('Kiểm tra điểm đến và ngân sách.');
+      const activities = ai
+        ? await generateAIItinerary.execute(draft.destinations[0], ai.days, draft.budgetTotal, ai.preferences)
+        : existing?.activities ?? [];
+      if (session !== token) throw Error('Tài khoản đã thay đổi.');
+      if (existing) return tripRepository.saveTrip({
+        ...existing, ...draft, activities: activities.map(a => ({ ...a, tripId: existing.id })),
+      });
+      return tripRepository.createTrip({
+        ...draft, creatorUid: uid, joinedMemberUids: [uid], activities, spentTotal: 0, isActive: true,
+      });
+    }),
+  };
+});
+
+useAuthStore.subscribe((state, previous) => {
+  if (state.user?.uid !== previous.user?.uid) void useTripStore.getState().restore();
+});
+
+useExpenseStore.subscribe(({ tripId, totalSpent, isLoading }) => {
+  const { activeTrip, trips } = useTripStore.getState();
+  if (isLoading || !activeTrip || tripId !== activeTrip.id || activeTrip.spentTotal === totalSpent) return;
+  const updated = { ...activeTrip, spentTotal: totalSpent };
+  useTripStore.setState({ activeTrip: updated, trips: trips.map(t => t.id === tripId ? updated : t) });
+});
