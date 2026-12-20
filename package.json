@@ -8,12 +8,17 @@
     "ios": "expo start --ios",
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
-    "test": "tsx scripts/test_ocr_and_budget.ts"
+    "test": "tsx scripts/test_ocr_and_budget.ts",
+    "test:offline": "tsx scripts/test_offline_sync.ts",
+    "test:cloudinary": "node scripts/test_cloudinary_upload.mjs",
+    "test:social-e2e": "node scripts/test_social_e2e.mjs"
   },
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",
+    "@react-native-community/netinfo": "^12.0.1",
     "@react-native-ml-kit/text-recognition": "^2.0.0",
     "expo": "~58.0.24",
+    "expo-image-manipulator": "~58.0.16",
     "expo-image-picker": "~58.0.10",
     "expo-sqlite": "~58.0.16",
     "expo-status-bar": "~58.0.5",
@@ -32,3 +37,4 @@
   },
   "private": true
 }
+

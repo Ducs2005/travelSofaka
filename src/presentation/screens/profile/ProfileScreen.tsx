@@ -26,7 +26,6 @@ const AVATAR_PLACEHOLDER =
 
 // ─── Edit Profile Modal ───────────────────────────────────────────────────────
 interface EditProfileModalProps {
-  visible: boolean;
   initialName: string;
   initialBio: string;
   initialLocation: string;
@@ -35,7 +34,6 @@ interface EditProfileModalProps {
 }
 
 const EditProfileModal: React.FC<EditProfileModalProps> = ({
-  visible,
   initialName,
   initialBio,
   initialLocation,
@@ -66,7 +64,7 @@ const EditProfileModal: React.FC<EditProfileModalProps> = ({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+    <Modal animationType="slide" transparent onRequestClose={() => { if (!saving) onClose(); }}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.modalOverlay}
@@ -77,6 +75,7 @@ const EditProfileModal: React.FC<EditProfileModalProps> = ({
 
           <Text style={styles.inputLabel}>Tên hiển thị *</Text>
           <TextInput
+            editable={!saving}
             style={styles.textInput}
             value={name}
             onChangeText={setName}
@@ -86,6 +85,7 @@ const EditProfileModal: React.FC<EditProfileModalProps> = ({
 
           <Text style={styles.inputLabel}>Giới thiệu bản thân</Text>
           <TextInput
+            editable={!saving}
             style={[styles.textInput, styles.textArea]}
             value={bio}
             onChangeText={setBio}
@@ -97,6 +97,7 @@ const EditProfileModal: React.FC<EditProfileModalProps> = ({
 
           <Text style={styles.inputLabel}>Vị trí</Text>
           <TextInput
+            editable={!saving}
             style={styles.textInput}
             value={location}
             onChangeText={setLocation}
@@ -131,10 +132,10 @@ const EditProfileModal: React.FC<EditProfileModalProps> = ({
 // ─── ProfileScreen ────────────────────────────────────────────────────────────
 export const ProfileScreen: React.FC = () => {
   const { navigate } = useAppNavigation();
-  const { user, setUser, logout } = useAuthStore();
+  const { user, applyProfileEdit, logout } = useAuthStore();
   const { posts } = useSocialStore();
   const [activeSubTab, setActiveSubTab] = useState<'posts' | 'saved' | 'history'>('posts');
-  const [editVisible, setEditVisible] = useState(false);
+  const [editingUid, setEditingUid] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
 
   // Posts của chính user hiện tại
@@ -161,8 +162,8 @@ export const ProfileScreen: React.FC = () => {
     location: string;
   }) => {
     if (!user) return;
-    const updated = await authRepo.updateProfile(data);
-    setUser(updated);
+    await authRepo.updateProfile({ uid: user.uid, ...data });
+    applyProfileEdit(user.uid, data);
   };
 
   if (!user) {
@@ -200,7 +201,7 @@ export const ProfileScreen: React.FC = () => {
               ) : null}
             </View>
             {/* Edit button */}
-            <TouchableOpacity style={styles.editBtn} onPress={() => setEditVisible(true)}>
+            <TouchableOpacity style={styles.editBtn} onPress={() => setEditingUid(user.uid)}>
               <Text style={styles.editBtnText}>✏️ Sửa</Text>
             </TouchableOpacity>
           </View>
@@ -208,7 +209,7 @@ export const ProfileScreen: React.FC = () => {
           {user.bio ? (
             <Text style={styles.profileBio}>{user.bio}</Text>
           ) : (
-            <TouchableOpacity onPress={() => setEditVisible(true)}>
+            <TouchableOpacity onPress={() => setEditingUid(user.uid)}>
               <Text style={styles.profileBioPlaceholder}>
                 + Thêm giới thiệu bản thân…
               </Text>
@@ -335,14 +336,16 @@ export const ProfileScreen: React.FC = () => {
       </View>
 
       {/* ── Edit Modal ── */}
-      <EditProfileModal
-        visible={editVisible}
-        initialName={user.displayName}
-        initialBio={user.bio ?? ''}
-        initialLocation={user.location ?? ''}
-        onClose={() => setEditVisible(false)}
-        onSave={handleSaveProfile}
-      />
+      {editingUid === user.uid && (
+        <EditProfileModal
+          key={user.uid}
+          initialName={user.displayName}
+          initialBio={user.bio ?? ''}
+          initialLocation={user.location ?? ''}
+          onClose={() => setEditingUid((uid) => uid === user.uid ? null : uid)}
+          onSave={handleSaveProfile}
+        />
+      )}
     </>
   );
 };
