@@ -5,15 +5,18 @@ import { Card, Badge, Button, Input } from '@/presentation/components/common';
 import { useTripStore } from '@/presentation/stores/tripStore';
 import { useAppNavigation } from '@/presentation/navigation/NavigationContext';
 import { Activity } from '@/domain/entities/activity';
+import { plannerDraft } from './plannerDraft';
 
 export const TripPlannerScreen: React.FC = () => {
   const { goBack, navigate, params } = useAppNavigation();
   const { activeTrip: current, selectedDayIndex, setSelectedDayIndex, addActivity, updateActivity, removeActivity, savePlan, isLoading } = useTripStore();
-  const [editId] = useState<string | undefined>(params.newTrip || params.destinationTitle ? undefined : current?.id);
+  const [draft] = useState(() => plannerDraft(params, current));
+  const { editId } = draft;
   const activeTrip = current?.id === editId ? current : null;
   const [newActivityTitle, setNewActivityTitle] = useState('');
-  const [tripTitle, setTripTitle] = useState(params.destinationTitle ? `${params.destinationTitle} Summer Squad` : activeTrip?.title ?? '');
-  const [destination, setDestination] = useState<string>(params.destinationTitle ?? activeTrip?.destinations.join(', ') ?? '');
+  const [tripTitle, setTripTitle] = useState(draft.title);
+  const [destination, setDestination] = useState(draft.destination);
+  const destinations = Array.from(new Set(destination.split(',').map(item => item.trim()).filter(Boolean)));
   const [days, setDays] = useState(activeTrip
     ? String(Math.max(1, Math.round((Date.parse(activeTrip.endDate) - Date.parse(activeTrip.startDate)) / 86400000) + 1))
     : '3');
@@ -21,6 +24,7 @@ export const TripPlannerScreen: React.FC = () => {
   const [startDate, setStartDate] = useState(activeTrip?.startDate ?? new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }));
   const [preferences, setPreferences] = useState('Ẩm thực địa phương, văn hóa và thiên nhiên');
   const [plannerError, setPlannerError] = useState('');
+  const [retryAI, setRetryAI] = useState(false);
   const [editingActivityId, setEditingActivityId] = useState<string | null>(null);
   const [editingActivityTitle, setEditingActivityTitle] = useState('');
 
@@ -48,7 +52,7 @@ export const TripPlannerScreen: React.FC = () => {
     const count = Number(days);
     const amount = Number(budget.replace(/[\s,]/g, ''));
     const start = new Date(startDate);
-    const destinations = Array.from(new Set(destination.split(',').map(item => item.trim()).filter(Boolean)));
+    setRetryAI(false);
     if (!tripTitle.trim() || !destinations.length || !Number.isSafeInteger(amount) || amount <= 0 ||
         !Number.isInteger(count) || count < 1 || count > 14 || Number.isNaN(start.getTime())) {
       setPlannerError('Kiểm tra tên, điểm đến, ngày khởi hành, số ngày (1–14) và ngân sách dương.');
@@ -65,6 +69,7 @@ export const TripPlannerScreen: React.FC = () => {
       }, editId, withAI ? { days: count, preferences } : undefined);
       navigate('TRIP_DETAILS');
     } catch (error) {
+      setRetryAI(withAI);
       setPlannerError(error instanceof Error ? error.message : 'Không lưu được chuyến đi.');
     }
   };
@@ -107,6 +112,7 @@ export const TripPlannerScreen: React.FC = () => {
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
         {/* Trip Meta Card */}
         <Card style={styles.metaCard}>
+          {!editId && <Text style={styles.helperText}>Bản nháp chuyến mới. Chuyến đang mở sẽ được giữ nguyên.</Text>}
           <Input label="TRIP TITLE" value={tripTitle} onChangeText={setTripTitle} placeholder="Summer trip" />
           <Input label="DESTINATIONS (separate with commas)" value={destination} onChangeText={setDestination} placeholder="Da Nang, Hoi An" />
           <Input label="START DATE" value={startDate} onChangeText={setStartDate} placeholder="Nov 12, 2026" />
@@ -119,11 +125,13 @@ export const TripPlannerScreen: React.FC = () => {
           </View>
 
           <Input label="PREFERENCES" value={preferences} onChangeText={setPreferences} multiline placeholder="Ẩm thực, thiên nhiên..." />
-          <Button title={isLoading ? 'Đang tạo lịch trình…' : '✨ Generate itinerary with AI'} variant="primary" isLoading={isLoading} onPress={() => void save(true)} />
-          {plannerError ? <Text style={styles.errorText}>{plannerError}</Text> : <Text style={styles.helperText}>Cần EXPO_PUBLIC_GEMINI_API_KEY để gọi Gemini.</Text>}
+          <Button title={retryAI ? 'Thử lại với AI' : 'Tạo lịch trình với AI'} variant="primary" isLoading={isLoading} onPress={() => void save(true)} />
+          {plannerError ? <Text style={styles.errorText}>{plannerError}</Text> : <Text style={styles.helperText}>
+            AI sẽ tạo lịch cho điểm đến đầu tiên.{editId ? ' Lịch mới sẽ thay thế các hoạt động hiện tại.' : ''}
+          </Text>}
 
           <View style={styles.badgeRow}>
-            {(activeTrip?.destinations ?? []).map((item) => <Badge key={item} label={`📍 ${item}`} variant="teal" />)}
+            {destinations.map((item) => <Badge key={item} label={`📍 ${item}`} variant="teal" />)}
           </View>
         </Card>
 

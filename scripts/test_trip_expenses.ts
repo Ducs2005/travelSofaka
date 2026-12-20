@@ -9,6 +9,9 @@ import type { ExpenseItem } from '../src/domain/entities/expense';
 import type { TripPlan } from '../src/domain/entities/trip';
 import type { UserProfile } from '../src/domain/entities/user';
 import { useAuthStore } from '../src/presentation/stores/authStore';
+import { filterDestinations } from '../src/presentation/screens/explore/destinations';
+import { appendDestination, plannerDraft } from '../src/presentation/screens/planner/plannerDraft';
+import { drainSyncQueue } from '../src/data/datasources/sync/drainSyncQueue';
 
 const dir = mkdtempSync(join(tmpdir(), 'trip-expenses-'));
 const file = join(dir, 'test.db');
@@ -41,6 +44,7 @@ const base = '../src/data/datasources/';
 const auth = { currentUser: { uid: 'alice' } };
 let fetchExpenses: (id: string) => Promise<ExpenseItem[]> = async () => [];
 let remoteTrips: TripPlan[] = [];
+let failAI = false;
 stub('expo-sqlite', { openDatabaseAsync: async () => sqlite });
 stub('../src/core/firebase/firebaseConfig', { auth });
 stub(base + 'sync', { syncEngine: { syncNow: async () => {} } });
@@ -51,9 +55,10 @@ stub(base + 'remote/firestore/ExpenseRemoteDataSource', {
   ExpenseRemoteDataSource: class { getExpensesByTrip(id: string) { return fetchExpenses(id); } },
 });
 stub(base + 'remote/ai/gemini_itinerary', {
-  generateGeminiItinerary: async () => [
-    { id: 'day-one', dayIndex: 1, time: '09:00', title: 'Walk' },
-  ],
+  generateGeminiItinerary: async (destination: string) => {
+    if (failAI) throw Error('Gemini unavailable');
+    return [{ id: 'day-' + destination, dayIndex: 1, time: '09:00', title: 'Walk', locationName: destination }];
+  },
 });
 stub(base + 'remote/ocr/MLKitOCRDataSource', {
   MLKitOCRDataSource: class { async recognizeText() { return { text: 'Cafe\nTotal: 185000 VND' }; } },
@@ -185,5 +190,61 @@ test('Trip and receipt lifecycle on disk', async t => {
     assert.equal(trips().activeTrip?.id, a);
     assert.equal(trips().trips.length, 3);
     assert.equal(expenses().totalSpent, 186000);
+  });
+  await t.test('Explore adds a destination to A only once without losing its expenses', async () => {
+    const place = filterDestinations('da nang', 'Beaches')[0];
+    const update = appendDestination(trips().activeTrip!, place.title)!;
+    assert.equal(plannerDraft({}, trips().activeTrip).editId, a);
+    await trips().savePlan(update, a);
+    await settle();
+    assert.equal(trips().activeTrip?.id, a);
+    assert.deepEqual(trips().activeTrip?.destinations, ['Hội An', place.title]);
+    assert.equal(appendDestination(trips().activeTrip!, '  ' + place.title.toUpperCase()), null);
+    assert.equal(expenses().totalSpent, 186000);
+  });
+  await t.test('Explore draft survives AI failure, retry creates a separate trip', async () => {
+    const place = filterDestinations('hoi an', 'Heritage')[0];
+    const form = plannerDraft({ destinationTitle: place.title }, trips().activeTrip);
+    assert.equal(form.editId, undefined);
+    assert.equal(form.destination, place.title);
+    assert.equal(plannerDraft({ newTrip: true }, trips().activeTrip).destination, '');
+    const data = { ...draft, title: form.title, destinations: [form.destination] };
+    const save = () => trips().savePlan(data, form.editId, { days: 2, preferences: 'food' });
+    failAI = true;
+    await assert.rejects(save(), /Gemini unavailable/);
+    assert.equal(trips().activeTrip?.id, a);
+    assert.equal(expenses().totalSpent, 186000);
+    assert.equal(trips().isLoading, false);
+    failAI = false;
+    await save();
+    await settle();
+    assert.notEqual(trips().activeTrip?.id, a);
+    assert.equal(trips().activeTrip?.activities[0].locationName, place.title);
+    assert.equal(expenses().totalSpent, 0);
+    await trips().selectTrip(a);
+    await settle();
+    assert.equal(expenses().totalSpent, 186000);
+  });
+  await t.test('real queued trip and expense writes survive pause and manual retry', async () => {
+    const { SyncQueueLocalDataSource } = require(base + 'local/sqlite/SyncQueueLocalDataSource') as
+      typeof import('../src/data/datasources/local/sqlite/SyncQueueLocalDataSource');
+    const queue = new SyncQueueLocalDataSource();
+    const initial = await queue.getPending();
+    assert.ok(initial.some(row => row.tableName === 'trips'));
+    const receipts = initial.filter(row => row.tableName === 'expenses');
+    assert.equal(receipts.length, 2);
+    for (let i = 0; i < 5; i++) {
+      await drainSyncQueue(queue, async item => {
+        if (item.tableName === 'expenses') throw Error('offline');
+      });
+    }
+    assert.deepEqual({ ...await queue.getCounts() }, { pendingCount: 0, pausedCount: 2 });
+    const sent = new Map<string, string>();
+    await drainSyncQueue(queue, async item => {
+      const payload = JSON.parse(item.payloadJson);
+      sent.set(payload.id, payload.tripId);
+    }, await queue.getPaused());
+    assert.deepEqual([...sent.values()].sort(), [a, b].sort());
+    assert.deepEqual({ ...await queue.getCounts() }, { pendingCount: 0, pausedCount: 0 });
   });
 });

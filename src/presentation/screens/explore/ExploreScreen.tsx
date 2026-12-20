@@ -3,58 +3,37 @@ import { View, Text, StyleSheet, Image, TouchableOpacity } from 'react-native';
 import { palette, typography, radii, spacing } from '@/core/theme';
 import { Card, Badge, Input } from '@/presentation/components/common';
 import { useAppNavigation } from '@/presentation/navigation/NavigationContext';
+import { categories, Category, filterDestinations } from './destinations';
 
 export const ExploreScreen: React.FC = () => {
   const { navigate } = useAppNavigation();
-  const [selectedCategory, setSelectedCategory] = useState<'All' | 'Beaches' | 'Mountains'>('All');
-
-  const destinations = [
-    {
-      id: 'dest_1',
-      title: 'Da Nang Coastal City',
-      subtitle: 'My Khe Beach & Son Tra Peninsula',
-      region: 'Central Vietnam',
-      price: '850,000 VND/day',
-      rating: '★ 4.9 (420)',
-      duration: '3–4 Days',
-      about: 'Famous for My Khe white-sand beach, vibrant night markets, Dragon Bridge fire show, and budget-friendly student seafood spots.',
-      image: 'https://images.unsplash.com/photo-1559592413-7cec4d0cae2b?w=800',
-    },
-    {
-      id: 'dest_2',
-      title: 'Hoi An Ancient Town',
-      subtitle: 'Quang Nam • Lantern Heritage',
-      region: 'Central Vietnam',
-      price: '650,000 VND/day',
-      rating: '★ 4.9 (310)',
-      duration: '2–3 Days',
-      about: 'Well-preserved ancient town with yellow historic houses, colorful silk lantern boats on Hoai River, and tasty Cao Lau.',
-      image: 'https://images.unsplash.com/photo-1540611025311-01df3cef54b5?w=800',
-    },
-    {
-      id: 'dest_3',
-      title: 'Ha Long Bay',
-      subtitle: 'Quang Ninh • Natural Wonder',
-      region: 'Northern Vietnam',
-      price: '1,200,000 VND/day',
-      rating: '★ 4.9 (580)',
-      duration: '2–3 Days',
-      about: 'Emerald waters and thousands of towering limestone islands topped by rainforests. Amazing kayaking and boat tours.',
-      image: 'https://images.unsplash.com/photo-1528127269322-539801943592?w=800',
-    },
-  ];
+  const [selectedCategory, setSelectedCategory] = useState<Category>('All');
+  const [query, setQuery] = useState('');
+  const results = filterDestinations(query, selectedCategory);
+  const clearFilters = () => {
+    setQuery('');
+    setSelectedCategory('All');
+  };
 
   return (
     <View style={styles.container}>
       <Card style={styles.searchCard}>
         <Text style={styles.headerTitle}>Explore Vietnam 🇻🇳</Text>
-        <Input placeholder="🔍 Search Da Nang, Hoi An, Da Lat..." />
+        <Input
+          accessibilityLabel="Search destinations by name or region"
+          placeholder="Search by name or region"
+          value={query}
+          onChangeText={setQuery}
+          autoCorrect={false}
+        />
 
         {/* Category Pills */}
         <View style={styles.categoryRow}>
-          {(['All', 'Beaches', 'Mountains'] as const).map((cat) => (
+          {categories.map((cat) => (
             <TouchableOpacity
               key={cat}
+              accessibilityRole="button"
+              accessibilityState={{ selected: selectedCategory === cat }}
               onPress={() => setSelectedCategory(cat)}
               style={[
                 styles.categoryPill,
@@ -67,15 +46,31 @@ export const ExploreScreen: React.FC = () => {
                   selectedCategory === cat && styles.categoryTextActive,
                 ]}
               >
-                {cat === 'Beaches' ? '🏖️ Beaches' : cat === 'Mountains' ? '⛰️ Mountains' : 'All'}
+                {cat === 'Beaches' ? '🏖️ Beaches' : cat === 'Mountains' ? '⛰️ Mountains' : cat}
               </Text>
             </TouchableOpacity>
           ))}
         </View>
+
+        {(query.length > 0 || selectedCategory !== 'All') && (
+          <View style={styles.summary}>
+            <Text accessibilityLiveRegion="polite" style={styles.categoryText}>
+              {results.length === 1 ? '1 destination' : results.length + ' destinations'}
+            </Text>
+            <TouchableOpacity accessibilityRole="button" onPress={clearFilters} hitSlop={8}>
+              <Text style={styles.clear}>Clear filters</Text>
+            </TouchableOpacity>
+          </View>
+        )}
       </Card>
 
-      {/* Destination Cards */}
-      {destinations.map((item) => (
+      {results.length === 0 && (
+        <Card>
+          <Text style={styles.headerTitle}>No destinations found</Text>
+          <Text style={styles.destSubtitle}>Try another name or region, or clear the filters.</Text>
+        </Card>
+      )}
+      {results.map((item) => (
         <TouchableOpacity
           key={item.id}
           activeOpacity={0.88}
@@ -114,7 +109,18 @@ const styles = StyleSheet.create({
     color: palette.slate[900],
     marginBottom: spacing.base,
   },
+  summary: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: spacing.base,
+  },
+  clear: {
+    color: palette.teal[700],
+    fontWeight: typography.fontWeights.bold,
+  },
   categoryRow: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     gap: spacing.sm,
     marginTop: spacing.xs,
