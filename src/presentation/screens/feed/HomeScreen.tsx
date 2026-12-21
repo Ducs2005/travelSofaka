@@ -226,6 +226,7 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
                     <View style={styles.engagementLeft}>
                       <TouchableOpacity
                         style={styles.statBtn}
+                        disabled={post.isSynced === false}
                         onPress={() => void toggleLike(post.id)}
                       >
                         <HeartIcon
@@ -237,7 +238,7 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
                         </Text>
                       </TouchableOpacity>
 
-                      <TouchableOpacity style={styles.statBtn} onPress={() => openComments(post)}>
+                      <TouchableOpacity style={styles.statBtn} disabled={post.isSynced === false} onPress={() => openComments(post)}>
                         <CommentIcon size={14} color={palette.slate[500]} />
                         <Text style={styles.statText}>{post.commentsCount} bình luận</Text>
                       </TouchableOpacity>

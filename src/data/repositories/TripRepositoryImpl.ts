@@ -76,7 +76,7 @@ export class TripRepositoryImpl implements ITripRepository {
     await writeTransaction(async tx => {
       await this.localDataSource.saveTrip(local, tx);
       await this.localDataSource.select(uid, trip.id, tx);
-      await this.syncQueue.enqueue('trips', 'UPDATE', local, tx);
+      await this.syncQueue.enqueue('trips', 'UPDATE', local, tx, uid);
     });
     void syncEngine.syncNow(true).catch(console.warn);
     return local;
@@ -89,13 +89,13 @@ export class TripRepositoryImpl implements ITripRepository {
       const owned = await tx.getFirstAsync('SELECT id FROM trips WHERE id = ? AND creator_uid = ?', [id, uid]);
       if (!owned) throw Error('Chỉ chủ chuyến mới được xóa.');
       await tx.runAsync("INSERT INTO deleted_items VALUES ('trips', ?)", [id]);
-      await tx.runAsync("DELETE FROM sync_queue WHERE table_name='expenses' AND json_extract(payload_json, '$.tripId')=?", [id]);
+      await tx.runAsync("DELETE FROM sync_queue WHERE owner_uid=? AND table_name='expenses' AND json_extract(payload_json, '$.tripId')=?", [uid, id]);
       await tx.runAsync('DELETE FROM expenses WHERE trip_id = ?', [id]);
       await tx.runAsync('DELETE FROM activities WHERE trip_id = ?', [id]);
       await tx.runAsync('DELETE FROM trip_selection WHERE trip_id = ?', [id]);
       await tx.runAsync('DELETE FROM trips WHERE id = ?', [id]);
       if (nextId) await this.localDataSource.select(uid, nextId, tx);
-      await this.syncQueue.enqueue('trips', 'DELETE', { id, creatorUid: uid }, tx);
+      await this.syncQueue.enqueue('trips', 'DELETE', { id, creatorUid: uid }, tx, uid);
     });
     void syncEngine.syncNow(true).catch(console.warn);
   }

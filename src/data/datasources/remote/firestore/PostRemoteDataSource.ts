@@ -39,7 +39,7 @@ export class PostRemoteDataSource {
   async getFeedPosts(): Promise<TravelPost[]> {
     const q = query(this.col, orderBy('createdAt', 'desc'), limit(50));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => {
+    return snap.docs.filter(d => !d.metadata.hasPendingWrites).map((d) => {
       const data = d.data();
       const createdAt = timestampToMs(data.createdAt);
       return {
@@ -77,7 +77,7 @@ export class PostRemoteDataSource {
     const { id, ...rest } = post;
     await setDoc(
       doc(this.col, id),
-      { ...rest, isSynced: true, createdAt: post.createdAt },
+      { ...rest, isSynced: true, createdAt: Timestamp.fromMillis(post.createdAt) },
       { merge: true }
     );
   }

@@ -33,6 +33,7 @@ export async function drainSyncQueue(
       await queue.remove(item.id);
       pushed += 1;
     } catch (_error) {
+      if (!online()) break;
       failed += 1;
       await queue.incrementRetry(item.id);
     }

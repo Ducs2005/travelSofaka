@@ -83,8 +83,8 @@ export const CreatePostScreen: React.FC = () => {
 
       if (published.isSynced === false) {
         Alert.alert(
-          'Đã lưu ngoại tuyến',
-          'Bài viết được lưu trên thiết bị và sẽ tự động đồng bộ khi có mạng trở lại.'
+          'Đã lưu bài viết',
+          'Bài viết sẽ tự động được gửi khi có kết nối mạng.'
         );
       } else {
         Alert.alert('Thành công', 'Bài viết đã được đăng lên bảng tin du lịch!');

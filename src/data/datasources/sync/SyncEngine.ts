@@ -1,3 +1,4 @@
+import { discardCopy } from '../local/postImages';
 import NetInfo from '@react-native-community/netinfo';
 import { ISyncEngine } from '@/domain/repositories/sync_repository';
 import { SyncQueueItem, SyncResult, SyncTableName, TravelPost } from '@/domain/entities';
@@ -14,6 +15,8 @@ import { drainSyncQueue } from './drainSyncQueue';
 /** Bài viết nằm trong sync_queue có thể còn giữ ảnh cục bộ chưa upload được lúc tạo */
 interface QueuedPost extends TravelPost {
   localImageUri?: string;
+  uploadedUrl?: string;
+  preserved?: boolean;
 }
 
 /** Cho phép truyền NetInfo giả trong lúc kiểm thử */
@@ -40,6 +43,12 @@ const defaultNetworkMonitor: NetworkMonitor = {
  */
 export class SyncEngine implements ISyncEngine {
   private online = false;
+  private session = 0;
+
+  accountChanged() {
+    this.session++;
+    if (this.queue.currentUid()) void this.syncNow(true).catch(console.warn);
+  }
   private readonly statusListeners = new Set<() => void>();
 
   subscribeStatus(listener: () => void): () => void {
@@ -124,14 +133,18 @@ export class SyncEngine implements ISyncEngine {
   }
 
   private async run(paused: boolean): Promise<SyncResult> {
-    if (!this.online || this.isSyncing) {
+    const uid = this.queue.currentUid();
+    const session = this.session;
+    const current = () => session === this.session && this.queue.currentUid() === uid;
+    if (!uid || !this.online || this.isSyncing) {
       return { pushed: 0, failed: 0, remaining: await this.queue.countPending() };
     }
     this.isSyncing = true;
     try {
       this.notifyStatus();
       const items = paused ? await this.queue.getPaused() : await this.queue.getPending();
-      const result = await drainSyncQueue(this.queue, item => this.pushItem(item), items, () => this.online);
+      const result = await drainSyncQueue(this.queue, item => this.pushItem(item, uid, current), items, () => this.online && current());
+      if (!current()) return { pushed: 0, failed: 0, remaining: 0 };
       this.listeners.forEach((listener) => listener(result));
       return result;
     } finally {
@@ -144,16 +157,23 @@ export class SyncEngine implements ISyncEngine {
     }
   }
 
-  private async pushItem(item: SyncQueueItem): Promise<void> {
+  private async pushItem(item: SyncQueueItem, uid: string, current: () => boolean): Promise<void> {
     try {
       const payload = JSON.parse(item.payloadJson);
       if (item.tableName !== 'posts') {
         const db = await getDatabase();
         if (!await db.getFirstAsync('SELECT id FROM sync_queue WHERE id=?', [item.id])) return;
       }
+      if (!current()) throw Error('Phiên đăng nhập đã thay đổi.');
       switch (item.tableName) {
         case 'posts':
-          await this.pushPost(item.action, payload as QueuedPost);
+          if (item.action === 'UPDATE') {
+            if (payload.delta === 1) return await this.postRemote.likePost(payload.id);
+            if (payload.delta === -1) return await this.postRemote.unlikePost(payload.id);
+            throw Error('Không xác định được thao tác thích.');
+          }
+          if (payload.authorUid !== uid) throw Error('Sai tài khoản đăng bài.');
+          await this.pushPost(item, payload as QueuedPost, current);
           return;
         case 'trips':
           if (item.action === 'DELETE') return await this.tripRemote.deleteTrip(payload.id, payload.creatorUid);
@@ -169,26 +189,34 @@ export class SyncEngine implements ISyncEngine {
           throw new Error('Bảng đồng bộ không hợp lệ');
       }
     } catch (error) {
-      console.warn(`[SyncEngine] Đồng bộ thất bại (${item.tableName}/${item.action}):`, error);
+      if (current()) console.warn(`[SyncEngine] Đồng bộ thất bại (${item.tableName}/${item.action}):`, error);
       throw error;
     }
   }
 
-  private async pushPost(action: SyncQueueItem['action'], post: QueuedPost): Promise<void> {
-    if (action === 'DELETE') {
+  private async pushPost(item: SyncQueueItem, post: QueuedPost, current: () => boolean): Promise<void> {
+    if (item.action === 'DELETE') {
       await this.postRemote.deletePost(post.id);
       await this.postLocal.deletePost(post.id);
       return;
     }
 
     // Ảnh chưa upload được lúc tạo bài (ngoại tuyến) — nén & upload lại ở đây
-    const imageUrl = post.localImageUri
-      ? await this.storage.uploadPostImage(post.localImageUri, post.authorUid)
-      : post.imageUrl;
-
-    const { localImageUri, ...remotePost } = post;
+    const { localImageUri, uploadedUrl, preserved, ...remotePost } = post;
+    let imageUrl = uploadedUrl ?? post.imageUrl;
+    if (localImageUri && !uploadedUrl) {
+      imageUrl = await this.storage.uploadPostImage(localImageUri, post.authorUid);
+      if (!/^https:\/\//i.test(imageUrl)) throw Error('Ảnh chưa tải lên.');
+      // Keep the local preview until the post is acknowledged. A retry can reuse the upload.
+      const db = await getDatabase();
+      await db.runAsync('UPDATE sync_queue SET payload_json=? WHERE id=? AND owner_uid=?',
+        [JSON.stringify({ ...post, uploadedUrl: imageUrl }), item.id, post.authorUid]);
+    }
+    if (!current()) throw Error('Phiên đăng nhập đã thay đổi.');
+    if (!/^https:\/\//i.test(imageUrl)) throw Error('Ảnh chưa tải lên.');
     await this.postRemote.upsertPost({ ...remotePost, imageUrl, isSynced: true });
-    await this.postLocal.markSynced(post.id);
+    await this.postLocal.markSynced(post.id, imageUrl, item.id);
+    if (preserved) await discardCopy(post.id, localImageUri);
   }
 
   private async markRowSynced(

@@ -173,6 +173,9 @@ async function testRecovery(assert: (ok: boolean, label: string) => void) {
       getAllAsync: async (sql: string, args: Params) => db.prepare(sql).all(...args),
       getFirstAsync: async (sql: string, args: Params) => db.prepare(sql).get(...args),
     }) });
+    stub('../src/core/authStore', { useAuthStore: { getState: () => ({ user: { uid: 'user_lam_nguyen' } }) } });
+    stub('../src/core/firebase/firebaseConfig', { auth: { currentUser: { uid: 'user_lam_nguyen' } } });
+    stub(base + 'local/postImages', { discardCopy: async () => {} });
     stub('@react-native-community/netinfo', {});
     stub(base + 'remote/storage/PostImageStorage', { createPostImageStorage: () => ({
       uploadPostImage: async () => 'https://example.com/uploaded.jpg',

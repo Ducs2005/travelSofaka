@@ -45,31 +45,37 @@ export class ExpenseRepositoryImpl implements IExpenseRepository {
   }
 
   async addExpense(data: Omit<ExpenseItem, 'id' | 'createdAt' | 'isSynced'>): Promise<ExpenseItem> {
+    const uid = this.syncQueue.currentUid();
+    if (!uid) throw Error('Hãy đăng nhập lại.');
     const expense = {
       ...data, id: 'exp_' + Date.now() + '_' + Math.random().toString(36).slice(2),
       createdAt: Date.now(), isSynced: false,
     };
     await writeTransaction(async tx => {
       await this.localDataSource.saveExpense(expense, tx);
-      await this.syncQueue.enqueue('expenses', 'INSERT', expense, tx);
+      await this.syncQueue.enqueue('expenses', 'INSERT', expense, tx, uid);
     });
     void syncEngine.syncNow(true).catch(console.warn);
     return expense;
   }
 
   async updateExpense(input: ExpenseItem): Promise<ExpenseItem> {
+    const uid = this.syncQueue.currentUid();
+    if (!uid) throw Error('Hãy đăng nhập lại.');
     const item = { ...input, isSynced: false };
     await writeTransaction(async tx => {
       const stored = await tx.getFirstAsync('SELECT id FROM expenses WHERE id=? AND trip_id=?', [item.id, item.tripId]);
       if (!stored) throw Error('Khoản chi không còn trong chuyến này.');
       await this.localDataSource.saveExpense(item, tx);
-      await this.syncQueue.enqueue('expenses', 'UPDATE', item, tx);
+      await this.syncQueue.enqueue('expenses', 'UPDATE', item, tx, uid);
     });
     void syncEngine.syncNow(true).catch(console.warn);
     return item;
   }
 
   async deleteExpense(id: string, tripId: string) {
+    const uid = this.syncQueue.currentUid();
+    if (!uid) throw Error('Hãy đăng nhập lại.');
     await writeTransaction(async tx => {
       const removed = await tx.runAsync('DELETE FROM expenses WHERE id=? AND trip_id=?', [id, tripId]);
       if (!removed.changes) throw Error('Khoản chi không còn trong chuyến này.');
@@ -78,7 +84,7 @@ export class ExpenseRepositoryImpl implements IExpenseRepository {
         'UPDATE trips SET spent_total=(SELECT COALESCE(SUM(amount),0) FROM expenses WHERE trip_id=?) WHERE id=?',
         [tripId, tripId]
       );
-      await this.syncQueue.enqueue('expenses', 'DELETE', { id, tripId }, tx);
+      await this.syncQueue.enqueue('expenses', 'DELETE', { id, tripId }, tx, uid);
     });
     void syncEngine.syncNow(true).catch(console.warn);
   }
