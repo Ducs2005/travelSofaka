@@ -92,6 +92,11 @@ export function resolvePlace(params: Partial<Place>): Place | CatalogPlace | und
   if (title) return { id: 'tag:' + normalizeSearch(title), title, image: params.image ?? '' };
 }
 
+export function destinationLabel(title: string): string {
+  const place = resolvePlace({ title });
+  return place && 'name' in place ? place.name : place?.title ?? title;
+}
+
 export function normalizeSearch(text: string): string {
   return text.toLowerCase().normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')

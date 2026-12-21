@@ -1,3 +1,4 @@
+import { displayError } from '@/core/utils/display';
 import { create } from 'zustand';
 import { CreatePostInput, PostComment, TravelPost } from '@/domain/entities/post';
 import { SyncResult } from '@/domain/entities/sync';
@@ -88,7 +89,7 @@ export const useSocialStore = create<SocialState>((set, get) => ({
       });
     } catch (error) {
       set({
-        error: error instanceof Error ? error.message : 'Không tải được bảng tin.',
+        error: displayError(error, 'Không tải được bảng tin.'),
         isLoading: false,
         isRefreshing: false,
       });
@@ -118,7 +119,7 @@ export const useSocialStore = create<SocialState>((set, get) => ({
     } catch (error) {
       set({
         isPublishing: false,
-        error: error instanceof Error ? error.message : 'Không đăng được bài viết.',
+        error: displayError(error, 'Không đăng được bài viết.'),
       });
       throw error;
     }
@@ -144,7 +145,7 @@ export const useSocialStore = create<SocialState>((set, get) => ({
       await toggleLikePost.execute(postId, wasLiked);
       await get().refreshPendingCount();
     } catch (error) {
-      set({ error: error instanceof Error ? error.message : 'Không cập nhật được lượt thích.' });
+      set({ error: displayError(error, 'Không cập nhật được lượt thích.') });
     }
   },
 

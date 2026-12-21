@@ -50,7 +50,7 @@ export const CommentSheet: React.FC<CommentSheetProps> = ({
       <View style={styles.backdrop}>
         <View style={styles.sheet}>
           <View style={styles.header}>
-            <Text style={styles.title}>Comments</Text>
+            <Text style={styles.title}>Bình luận</Text>
             <TouchableOpacity onPress={onClose} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
               <Text style={styles.closeText}>Đóng</Text>
             </TouchableOpacity>
@@ -84,7 +84,7 @@ export const CommentSheet: React.FC<CommentSheetProps> = ({
                 value={body}
                 onChangeText={setBody}
                 placeholder="Viết bình luận…"
-                placeholderTextColor={palette.slate[400]}
+                placeholderTextColor={palette.slate[500]}
                 multiline
               />
               <TouchableOpacity
@@ -177,7 +177,7 @@ const styles = StyleSheet.create({
   },
   timeText: {
     fontSize: typography.fontSizes['2xs'],
-    color: palette.slate[400],
+    color: palette.slate[500],
   },
   bodyText: {
     fontSize: typography.fontSizes.xs,
@@ -205,7 +205,7 @@ const styles = StyleSheet.create({
     color: palette.slate[900],
   },
   sendBtn: {
-    backgroundColor: palette.teal[600],
+    backgroundColor: palette.teal[700],
     borderRadius: radii.md,
     paddingHorizontal: 16,
     paddingVertical: 10,

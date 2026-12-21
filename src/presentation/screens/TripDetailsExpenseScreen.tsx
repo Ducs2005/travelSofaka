@@ -1,3 +1,4 @@
+import { displayDate, displayTime } from '@/core/utils/display';
 import { TripPicker, SpendingBreakdown, money, categories } from './TripOverview';
 import { useAuthStore } from '../stores/authStore';
 import type { ExpenseItem } from '@/domain/entities/expense';
@@ -12,11 +13,8 @@ import {
   TouchableOpacity,
   ScrollView,
   Share, Alert,
-  Platform,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { palette, typography, radii, spacing, shadows } from '@/core/theme';
-import { BottomNavBar, BottomNavTab } from '@/presentation/components/common/BottomNavBar';
 import {
   ReceiptIcon,
   HomeIcon,
@@ -29,16 +27,12 @@ import { useExpenseStore } from '@/presentation/stores/expenseStore';
 interface TripDetailsExpenseScreenProps {
   onScanReceipt?: () => void;
   onEditPlan?: () => void;
-  onNavTabPress?: (tab: BottomNavTab) => void;
 }
 
 export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> = ({
   onScanReceipt,
   onEditPlan,
-  onNavTabPress,
 }) => {
-  const insets = useSafeAreaInsets();
-  const topInset = Math.max(insets.top, Platform.OS === 'ios' ? 44 : 20);
 
   const {
     expenses, remainingBudget, isLoading, error, startManualEntry, deleteExpense, isSaving,
@@ -69,7 +63,7 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
   };
   const handleShareTrip = () => {
     if (activeTrip) void Share.share({
-      message: [activeTrip.title, activeTrip.startDate + ' – ' + activeTrip.endDate,
+      message: [activeTrip.title, displayDate(activeTrip.startDate) + ' – ' + displayDate(activeTrip.endDate),
         ...activeTrip.activities.map(a => a.time + ' · ' + a.title)].join('\n'),
     }).catch(console.warn);
   };
@@ -77,16 +71,16 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
   const renderMonochromeCategoryIcon = (category: string) => {
     switch (category) {
       case 'FOOD':
-        return <ReceiptIcon size={16} color="#0D9488" />;
+        return <ReceiptIcon size={16} color={palette.teal[700]} />;
       case 'HOMESTAY':
       case 'ACCOMMODATION':
-        return <HomeIcon size={16} color="#64748B" />;
+        return <HomeIcon size={16} color={palette.slate[500]} />;
       case 'TRANSPORT':
-        return <MotorbikeIcon size={16} color="#64748B" />;
+        return <MotorbikeIcon size={16} color={palette.slate[500]} />;
       case 'ENTERTAINMENT':
-        return <TicketIcon size={16} color="#64748B" />;
+        return <TicketIcon size={16} color={palette.slate[500]} />;
       default:
-        return <ReceiptIcon size={16} color="#64748B" />;
+        return <ReceiptIcon size={16} color={palette.slate[500]} />;
     }
   };
 
@@ -94,7 +88,7 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
     <View style={styles.screenContainer}>
       <ScrollView style={styles.scrollArea} showsVerticalScrollIndicator={false}>
         {!activeTrip && (
-          <View style={[styles.contentPadding, { marginTop: topInset + 20 }]}>
+          <View style={[styles.contentPadding, { marginTop: 20 }]}>
             <Text style={styles.dailyScheduleTitle}>{busy ? 'Đang tải…' : 'Chuyến đi của bạn'}</Text>
             <Text style={styles.activityDesc}>{tripError || 'Tạo chuyến đi để lên lịch và theo dõi chi phí.'}</Text>
             <TouchableOpacity disabled={busy} style={styles.coralScanBtn} onPress={createTrip}>
@@ -104,7 +98,7 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
         )}
         {activeTrip && <>
         {/* HERO IMAGE HEADER (Supports Notch / Dynamic Island Safe Insets) */}
-        <View style={[styles.heroContainer, { height: 180 + topInset }]}>
+        <View style={[styles.heroContainer, { height: 192 }]}>
           <Image
             source={{
               uri: 'https://images.unsplash.com/photo-1559592413-7cec4d0cae2b?w=800',
@@ -113,7 +107,7 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
           />
           <View style={styles.heroGradient}>
             {/* Top Action Pills padded safely below the camera / notch */}
-            <View style={[styles.heroTopActions, { paddingTop: topInset + 4 }]}>
+            <View style={[styles.heroTopActions, { paddingTop: 12 }]}>
               <TouchableOpacity
                 style={styles.blurPillBtn}
                 onPress={onEditPlan}
@@ -127,7 +121,7 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
                 onPress={handleShareTrip}
                 activeOpacity={0.8}
               >
-                <ShareIcon size={13} color="#FFFFFF" />
+                <ShareIcon size={13} color={palette.common.white} />
                 <Text style={styles.tealPillText}>
                   Chia sẻ
                 </Text>
@@ -138,7 +132,7 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
             <View style={styles.heroBottomContent}>
               <Text numberOfLines={2} style={styles.heroTitle}>{activeTrip.title}</Text>
               <Text style={styles.heroSubtitle}>
-                {activeTrip.startDate} – {activeTrip.endDate} • {activeTrip.joinedMemberUids.length} thành viên
+                {displayDate(activeTrip.startDate)} – {displayDate(activeTrip.endDate)} • {activeTrip.joinedMemberUids.length} thành viên
               </Text>
             </View>
           </View>
@@ -181,7 +175,7 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
                   styles.progressBarFill,
                   {
                     width: `${Math.min(100, Math.max(0, budgetUsagePercentage))}%`,
-                    backgroundColor: budgetStatusColor || '#0D9488',
+                    backgroundColor: budgetStatusColor || palette.teal[700],
                   },
                 ]}
               />
@@ -206,7 +200,7 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
                     <Text style={styles.expenseAmountText}>{money(item.amount)}</Text>
                   </View>
                   <View style={styles.actions}>
-                    <Text style={[styles.budgetText, { flex: 1 }]}>{item.date} · {categories[item.category]} · {item.splitMemberUids.length} người</Text>
+                    <Text style={[styles.budgetText, { flex: 1 }]}>{displayDate(item.date)} · {categories[item.category]} · {item.splitMemberUids.length} người</Text>
                     <TouchableOpacity disabled={busy || isSaving} style={styles.action} onPress={() => {
                       startManualEntry();
                       navigate('OCR_REVIEW', { manual: true, editId: item.id });
@@ -229,7 +223,7 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
             {activeTrip.activities.length === 0 && <Text style={styles.activityDesc}>Chưa có hoạt động. Chọn Sửa lịch để thêm.</Text>}
             {activeTrip.activities.map(a => (
               <View key={a.id} style={styles.scheduleSection}>
-                <Text style={styles.dayHeaderTeal}>Ngày {a.dayIndex} · {a.time}</Text>
+                <Text style={styles.dayHeaderTeal}>Ngày {a.dayIndex} · {displayTime(a.time)}</Text>
                 <Text style={styles.activityDesc}>{a.title}</Text>
               </View>
             ))}
@@ -244,19 +238,18 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
       </ScrollView>
 
       {/* BOTTOM NAV BAR WITH ACTIVE TRIPS */}
-      <BottomNavBar activeTab="trips" onTabPress={onNavTabPress} />
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  receipt: { borderTopWidth: 1, borderTopColor: '#E2E8F0', paddingTop: 12 },
+  receipt: { borderTopWidth: 1, borderTopColor: palette.slate[200], paddingTop: 12 },
   actions: { flexDirection: 'row', alignItems: 'center' },
   action: { padding: 12, alignItems: 'center' },
   danger: { fontWeight: '700', fontSize: 13, color: '#B91C1C' },
   screenContainer: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: palette.common.white,
     justifyContent: 'space-between',
   },
   scrollArea: {
@@ -291,12 +284,12 @@ const styles = StyleSheet.create({
     borderRadius: 20,
   },
   blurPillText: {
-    color: '#FFFFFF',
-    fontSize: 11.5,
+    color: palette.common.white,
+    fontSize: 12,
     fontWeight: '700',
   },
   tealPillBtn: {
-    backgroundColor: '#0D9488', // Teal
+    backgroundColor: palette.teal[700], // Teal
     paddingHorizontal: 12,
     paddingVertical: 5,
     borderRadius: 20,
@@ -306,22 +299,22 @@ const styles = StyleSheet.create({
     ...shadows.sm,
   },
   tealPillText: {
-    color: '#FFFFFF',
-    fontSize: 11.5,
+    color: palette.common.white,
+    fontSize: 12,
     fontWeight: '700',
   },
   heroBottomContent: {
     paddingBottom: 4,
   },
   heroTitle: {
-    color: '#FFFFFF',
+    color: palette.common.white,
     fontSize: 17,
     fontWeight: '800',
     lineHeight: 22,
   },
   heroSubtitle: {
-    color: '#E2E8F0',
-    fontSize: 11,
+    color: palette.slate[200],
+    fontSize: 12,
     marginTop: 2,
     fontWeight: '500',
   },
@@ -330,9 +323,9 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   card: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: palette.common.white,
     borderWidth: 1,
-    borderColor: '#F1F5F9',
+    borderColor: palette.slate[100],
     borderRadius: 20,
     padding: 16,
     gap: 14,
@@ -344,39 +337,39 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
   },
   overlineLabel: {
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
-    color: '#94A3B8',
+    color: palette.slate[500],
     letterSpacing: 0.6,
     textTransform: 'uppercase',
   },
   spentAmountText: {
     fontSize: 20,
     fontWeight: '800',
-    color: '#0F172A',
+    color: palette.slate[900],
     marginTop: 2,
   },
   budgetText: {
-    fontSize: 11,
-    color: '#64748B',
+    fontSize: 12,
+    color: palette.slate[500],
     marginTop: 1,
   },
   coralScanBtn: {
-    backgroundColor: '#FF6B6B', // Exact Coral
+    backgroundColor: palette.coral[800], // Exact Coral
     paddingHorizontal: 16,
     paddingVertical: 9,
     borderRadius: 14,
     ...shadows.sm,
   },
   coralScanBtnText: {
-    color: '#FFFFFF',
+    color: palette.common.white,
     fontSize: 12,
     fontWeight: '800',
   },
   progressBarTrack: {
     width: '100%',
     height: 6,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: palette.slate[100],
     borderRadius: 10,
     overflow: 'hidden',
   },
@@ -388,7 +381,7 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingTop: 4,
     borderTopWidth: 1,
-    borderTopColor: '#F8FAFC',
+    borderTopColor: palette.slate[50],
   },
   expenseItemRow: {
     flexDirection: 'row',
@@ -405,39 +398,39 @@ const styles = StyleSheet.create({
   expenseNameText: {
     fontSize: 12.5,
     fontWeight: '700',
-    color: '#1E293B',
+    color: palette.slate[800],
   },
   expenseAmountText: {
     fontSize: 12.5,
     fontWeight: '800',
-    color: '#0F172A',
+    color: palette.slate[900],
   },
   ocrAmountHighlight: {
-    color: '#0D9488', // Teal highlight like screenshot
+    color: palette.teal[700], // Teal highlight like screenshot
   },
   dailyScheduleTitle: {
     fontSize: 14.5,
     fontWeight: '800',
-    color: '#0F172A',
+    color: palette.slate[900],
   },
   scheduleSection: {
     gap: 3,
   },
   dayHeaderTeal: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '800',
-    color: '#0D9488',
+    color: palette.teal[700],
     letterSpacing: 0.5,
   },
   dayHeaderCoral: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '800',
-    color: '#FF6B6B',
+    color: palette.coral[800],
     letterSpacing: 0.5,
   },
   activityDesc: {
     fontSize: 12,
-    color: '#334155',
+    color: palette.slate[700],
     fontWeight: '500',
   },
 });

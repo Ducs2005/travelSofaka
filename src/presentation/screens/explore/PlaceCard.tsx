@@ -21,7 +21,7 @@ export function SavePlace({ place }: { place: Place }) {
   const busy = pending.includes(place.id);
   return (
     <TouchableOpacity accessibilityRole="button" accessibilityState={{ selected: saved, busy }}
-      accessibilityLabel={(saved ? 'Bỏ lưu ' : 'Lưu ') + place.title}
+      accessibilityLabel={(saved ? 'Bỏ lưu ' : 'Lưu ') + ('name' in place ? place.name : place.title)}
       disabled={loading || !!error || busy} style={s.heart}
       onPress={async () => {
         if (!uid) return Alert.alert('Hãy đăng nhập để lưu địa điểm.');

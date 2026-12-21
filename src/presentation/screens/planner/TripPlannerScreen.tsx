@@ -1,6 +1,8 @@
+import { FormHeader } from '@/presentation/components/common/FormHeader';
+import { displayError, displayDate, displayTime } from '@/core/utils/display';
 import { tripDate } from '@/domain/usecases/trip/tripDates';
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Alert } from 'react-native';
 import { palette, typography, radii, spacing } from '@/core/theme';
 import { Card, Badge, Button, Input } from '@/presentation/components/common';
 import { useTripStore } from '@/presentation/stores/tripStore';
@@ -22,7 +24,7 @@ export const TripPlannerScreen: React.FC = () => {
     ? String(Math.max(1, Math.round((tripDate(activeTrip.endDate).getTime() - tripDate(activeTrip.startDate).getTime()) / 86400000) + 1))
     : '3');
   const [budget, setBudget] = useState(String(activeTrip?.budgetTotal ?? 3000000));
-  const [startDate, setStartDate] = useState(activeTrip?.startDate ?? new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }));
+  const [startDate, setStartDate] = useState(displayDate(activeTrip?.startDate ?? new Date()));
   const [preferences, setPreferences] = useState('Ẩm thực địa phương, văn hóa và thiên nhiên');
   const [plannerError, setPlannerError] = useState('');
   const [retryAI, setRetryAI] = useState(false);
@@ -36,7 +38,7 @@ export const TripPlannerScreen: React.FC = () => {
         id: 'act_' + Date.now(),
         tripId: activeTrip.id,
         dayIndex: selectedDayIndex,
-        time: '10:00 AM',
+        time: '10:00',
         title: newActivityTitle.trim(),
         locationName: activeTrip.destinations[0],
         estimatedCost: 100000,
@@ -51,27 +53,26 @@ export const TripPlannerScreen: React.FC = () => {
   const save = async (withAI: boolean) => {
     if (isLoading) return;
     const count = Number(days);
-    const amount = Number(budget.replace(/[\s,]/g, ''));
+    const amount = Number(budget.replace(/[\s,.]/g, ''));
     const start = tripDate(startDate);
     setRetryAI(false);
     if (!tripTitle.trim() || !destinations.length || !Number.isSafeInteger(amount) || amount <= 0 ||
         !Number.isInteger(count) || count < 1 || count > 14 || Number.isNaN(start.getTime())) {
-      setPlannerError('Kiểm tra tên, điểm đến, ngày khởi hành (DD/MM/YYYY), số ngày (1–14) và ngân sách dương.');
+      setPlannerError('Kiểm tra tên, điểm đến, ngày khởi hành (ngày/tháng/năm), số ngày (1–14) và ngân sách dương.');
       return;
     }
     const end = new Date(start);
     end.setDate(end.getDate() + count - 1);
-    const format = (date: Date) => date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
     setPlannerError('');
     try {
       await savePlan({
         title: tripTitle.trim(), destinations, budgetTotal: amount,
-        startDate: format(start), endDate: format(end),
+        startDate: displayDate(start), endDate: displayDate(end),
       }, editId, withAI ? { days: count, preferences } : undefined);
       navigate('TRIP_DETAILS');
     } catch (error) {
       setRetryAI(withAI);
-      setPlannerError(error instanceof Error ? error.message : 'Không lưu được chuyến đi.');
+      setPlannerError(displayError(error, 'Không lưu được chuyến đi.'));
     }
   };
 
@@ -99,30 +100,21 @@ export const TripPlannerScreen: React.FC = () => {
 
   return (
     <View style={styles.container}>
-      {/* Top Header */}
-      <View style={styles.headerBar}>
-        <TouchableOpacity onPress={goBack}>
-          <Text style={styles.backBtnText}>← Quay lại</Text>
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>{editId ? 'Sửa chuyến đi' : 'Tạo chuyến đi'}</Text>
-        <TouchableOpacity disabled={isLoading} onPress={() => void save(false)}>
-          <Text style={styles.saveBtnText}>Lưu</Text>
-        </TouchableOpacity>
-      </View>
+      <FormHeader onBack={goBack} title={editId ? 'Sửa chuyến đi' : 'Tạo chuyến đi'} />
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
+      <View style={styles.scroll}>
         {/* Trip Meta Card */}
         <Card style={styles.metaCard}>
           {!editId && <Text style={styles.helperText}>Bản nháp chuyến mới. Chuyến đang mở sẽ được giữ nguyên.</Text>}
-          <Input label="TÊN CHUYẾN ĐI" value={tripTitle} onChangeText={setTripTitle} placeholder="Summer trip" />
-          <Input label="ĐIỂM ĐẾN (cách nhau bằng dấu phẩy)" value={destination} onChangeText={setDestination} placeholder="Da Nang, Hoi An" />
-          <Input label="NGÀY BẮT ĐẦU" value={startDate} onChangeText={setStartDate} placeholder="DD/MM/YYYY" />
+          <Input label="TÊN CHUYẾN ĐI" value={tripTitle} onChangeText={setTripTitle} placeholder="Chuyến đi mùa hè" />
+          <Input label="ĐIỂM ĐẾN (cách nhau bằng dấu phẩy)" value={destination} onChangeText={setDestination} placeholder="Đà Nẵng, Hội An" />
+          <Input label="NGÀY BẮT ĐẦU" value={startDate} onChangeText={setStartDate} placeholder="ngày/tháng/năm" />
 
           <View style={styles.rowGrid}>
             <View style={styles.gridBox}>
               <Input label="SỐ NGÀY" value={days} onChangeText={setDays} keyboardType="number-pad" containerStyle={{ marginBottom: 0 }} />
             </View>
-            <View style={styles.gridBox}><Input label="NGÂN SÁCH (VND)" value={budget} onChangeText={setBudget} keyboardType="number-pad" containerStyle={{ marginBottom: 0 }} /></View>
+            <View style={styles.gridBox}><Input label="NGÂN SÁCH (₫)" value={budget} onChangeText={setBudget} keyboardType="number-pad" containerStyle={{ marginBottom: 0 }} /></View>
           </View>
 
           <Input label="SỞ THÍCH" value={preferences} onChangeText={setPreferences} multiline placeholder="Ẩm thực, thiên nhiên..." />
@@ -154,7 +146,7 @@ export const TripPlannerScreen: React.FC = () => {
                   selectedDayIndex === day && styles.dayButtonTextActive,
                 ]}
               >
-                Day {day}
+                Ngày {day}
               </Text>
             </TouchableOpacity>
           ))}
@@ -162,18 +154,18 @@ export const TripPlannerScreen: React.FC = () => {
 
         {/* Day Activities */}
         <Card style={styles.activitiesCard}>
-          <Text style={styles.sectionTitle}>Daily Schedule (Day {selectedDayIndex})</Text>
+          <Text style={styles.sectionTitle}>Lịch trình ngày {selectedDayIndex}</Text>
           {(activeTrip?.activities ?? [])
             .filter((a) => a.dayIndex === selectedDayIndex)
             .map((act) => (
               <View key={act.id} style={styles.activityItem}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.activityTime}>{act.time} · {act.locationName ?? destination}</Text>
+                  <Text style={styles.activityTime}>{displayTime(act.time)} · {act.locationName ?? destination}</Text>
                   {editingActivityId === act.id ? <Input value={editingActivityTitle} onChangeText={setEditingActivityTitle} containerStyle={{ marginTop: spacing.xs, marginBottom: 0 }} /> : <Text style={styles.activityTitle}>{act.title}</Text>}
-                  {typeof act.estimatedCost === 'number' && <Text style={styles.activityCost}>{act.estimatedCost.toLocaleString()} VND</Text>}
+                  {typeof act.estimatedCost === 'number' && <Text style={styles.activityCost}>{act.estimatedCost.toLocaleString('vi-VN')} ₫</Text>}
                 </View>
                 <View style={styles.activityActions}>
-                  <TouchableOpacity onPress={() => void handleEditActivity(act)}><Text style={styles.activityAction}>{editingActivityId === act.id ? 'Save' : 'Edit'}</Text></TouchableOpacity>
+                  <TouchableOpacity onPress={() => void handleEditActivity(act)}><Text style={styles.activityAction}>{editingActivityId === act.id ? 'Lưu' : 'Sửa'}</Text></TouchableOpacity>
                   <TouchableOpacity onPress={() => Alert.alert('Xóa hoạt động?', act.title, [
                     { text: 'Hủy', style: 'cancel' },
                     { text: 'Xóa', style: 'destructive', onPress: async () => {
@@ -186,13 +178,13 @@ export const TripPlannerScreen: React.FC = () => {
             ))}
 
           <Input
-            placeholder="Thêm hoạt động mới vào Day..."
+            placeholder="Nhập tên hoạt động"
             value={newActivityTitle}
             onChangeText={setNewActivityTitle}
             containerStyle={{ marginTop: spacing.md }}
           />
           <Button
-            title="+ Add Activity to Day"
+            title="+ Thêm hoạt động"
             variant="outline"
             size="sm"
             onPress={handleAddActivity}
@@ -207,7 +199,7 @@ export const TripPlannerScreen: React.FC = () => {
           onPress={() => void save(false)}
           style={{ marginTop: spacing.base }}
         />
-      </ScrollView>
+      </View>
     </View>
   );
 };
@@ -216,31 +208,6 @@ const styles = StyleSheet.create({
   container: {
     gap: spacing.base,
     paddingBottom: 24,
-  },
-  headerBar: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: palette.common.white,
-    padding: spacing.base,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: palette.slate[100],
-  },
-  backBtnText: {
-    fontSize: typography.fontSizes.xs,
-    fontWeight: typography.fontWeights.bold,
-    color: palette.slate[700],
-  },
-  headerTitle: {
-    fontSize: typography.fontSizes.sm,
-    fontWeight: typography.fontWeights.extrabold,
-    color: palette.slate[900],
-  },
-  saveBtnText: {
-    fontSize: typography.fontSizes.xs,
-    fontWeight: typography.fontWeights.bold,
-    color: palette.teal[600],
   },
   errorText: {
     color: palette.rose[500],
@@ -259,35 +226,35 @@ const styles = StyleSheet.create({
     backgroundColor: palette.common.white,
   },
   rowGrid: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     gap: spacing.sm,
     marginBottom: spacing.base,
   },
   gridBox: {
-    flex: 1,
-    backgroundColor: palette.slate[50],
-    borderWidth: 1,
-    borderColor: palette.slate[200],
-    borderRadius: radii.md,
-    padding: spacing.base,
+    flexGrow: 1,
+    flexBasis: 125,
   },
   badgeRow: {
     flexDirection: 'row',
     gap: spacing.xs,
   },
   daySelector: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     gap: spacing.sm,
   },
   dayButton: {
-    flex: 1,
+    minWidth: 76,
+    minHeight: 44,
+    justifyContent: 'center',
     paddingVertical: spacing.sm,
     backgroundColor: palette.slate[200],
     borderRadius: radii.md,
     alignItems: 'center',
   },
   dayButtonActive: {
-    backgroundColor: palette.teal[600],
+    backgroundColor: palette.teal[700],
   },
   dayButtonText: {
     fontSize: typography.fontSizes.sm,

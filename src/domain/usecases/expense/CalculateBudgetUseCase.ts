@@ -15,7 +15,7 @@ export interface BudgetSummary {
 
 // Allocate whole đồng in selection order, so the shares always sum to the bill.
 export function splitBill(amount: number, uids: string[]) {
-  const members = uids?.length ? [...new Set(uids)] : ['You'];
+  const members = uids?.length ? [...new Set(uids)] : ['Bạn'];
   const base = Math.floor(amount / members.length);
   const extra = amount % members.length;
   return Object.fromEntries(members.map((id, i) => [id, base + (i < extra ? 1 : 0)]));

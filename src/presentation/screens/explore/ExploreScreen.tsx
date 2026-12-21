@@ -103,7 +103,7 @@ const styles = StyleSheet.create({
     backgroundColor: palette.slate[100],
   },
   categoryPillActive: {
-    backgroundColor: palette.teal[600],
+    backgroundColor: palette.teal[700],
   },
   categoryText: {
     fontSize: typography.fontSizes.xs,

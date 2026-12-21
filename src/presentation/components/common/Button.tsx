@@ -64,7 +64,7 @@ export const Button: React.FC<ButtonProps> = ({
     switch (variant) {
       case 'secondary':
         Object.assign(base, {
-          backgroundColor: palette.coral[500],
+          backgroundColor: palette.coral[800],
           ...shadows.sm,
         });
         break;
@@ -83,7 +83,7 @@ export const Button: React.FC<ButtonProps> = ({
       case 'primary':
       default:
         Object.assign(base, {
-          backgroundColor: palette.teal[600],
+          backgroundColor: palette.teal[700],
           ...shadows.sm,
         });
         break;
@@ -94,6 +94,8 @@ export const Button: React.FC<ButtonProps> = ({
 
   const getTextStyle = (): TextStyle => {
     const base: TextStyle = {
+      textAlign: 'center',
+      flexShrink: 1,
       fontWeight: typography.fontWeights.bold,
       fontSize: size === 'sm' ? typography.fontSizes.sm : typography.fontSizes.base,
     };
@@ -103,7 +105,7 @@ export const Button: React.FC<ButtonProps> = ({
         Object.assign(base, { color: palette.slate[800] });
         break;
       case 'ghost':
-        Object.assign(base, { color: palette.teal[600] });
+        Object.assign(base, { color: palette.teal[700] });
         break;
       case 'secondary':
       case 'primary':
@@ -117,15 +119,18 @@ export const Button: React.FC<ButtonProps> = ({
 
   return (
     <TouchableOpacity
+      accessibilityRole="button"
+      accessibilityState={{ disabled: !!(disabled || isLoading), busy: !!isLoading }}
+      accessibilityLabel={title}
       activeOpacity={0.8}
       disabled={disabled || isLoading}
-      style={[getContainerStyle(), style]}
+      style={[{ minHeight: 46 }, getContainerStyle(), style]}
       {...props}
     >
       {isLoading ? (
         <ActivityIndicator
           size="small"
-          color={variant === 'outline' ? palette.teal[600] : palette.common.white}
+          color={variant === 'outline' ? palette.teal[700] : palette.common.white}
         />
       ) : (
         <>

@@ -76,7 +76,7 @@ export const NavigationProvider: React.FC<{ children: ReactNode }> = ({ children
 export const useAppNavigation = (): NavigationContextType => {
   const context = useContext(NavigationContext);
   if (!context) {
-    throw new Error('useAppNavigation must be used within a NavigationProvider');
+    throw new Error('Cần đặt useAppNavigation bên trong NavigationProvider');
   }
   return context;
 };

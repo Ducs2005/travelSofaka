@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Travelsofaka",
+    "name": "TravelSofaka",
     "slug": "travel-sofaka",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -31,8 +31,8 @@
       [
         "expo-image-picker",
         {
-          "cameraPermission": "TripMate cần quyền camera để quét hóa đơn.",
-          "photosPermission": "TripMate cần quyền ảnh để chọn hóa đơn cần quét.",
+          "cameraPermission": "TravelSofaka cần quyền dùng máy ảnh để quét hóa đơn.",
+          "photosPermission": "TravelSofaka cần quyền truy cập thư viện ảnh để chọn hóa đơn cần quét.",
           "microphonePermission": false
         }
       ],

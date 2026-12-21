@@ -1,3 +1,5 @@
+import { destinationLabel } from '../explore/destinations';
+import { displayError, displayDate } from '@/core/utils/display';
 import { PostLocalDataSource } from '@/data/datasources/local/sqlite/PostLocalDataSource';
 import type { TravelPost } from '@/domain/entities/post';
 import { defaultFilters, usePlaceStore } from '@/presentation/stores/placeStore';
@@ -79,7 +81,7 @@ const EditProfileModal: React.FC<EditProfileModalProps> = ({
       await onSave({ displayName: name, bio, location, photoUri: photo });
       onClose();
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Lưu thất bại');
+      setError(displayError(e, 'Lưu thất bại'));
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -108,7 +110,7 @@ const EditProfileModal: React.FC<EditProfileModalProps> = ({
             value={name}
             onChangeText={setName}
             placeholder="Nguyễn Văn A"
-            placeholderTextColor={palette.slate[400]}
+            placeholderTextColor={palette.slate[500]}
           />
 
           <Text style={styles.inputLabel}>Giới thiệu bản thân</Text>
@@ -118,7 +120,7 @@ const EditProfileModal: React.FC<EditProfileModalProps> = ({
             value={bio}
             onChangeText={setBio}
             placeholder="Chia sẻ đôi điều về bạn..."
-            placeholderTextColor={palette.slate[400]}
+            placeholderTextColor={palette.slate[500]}
             multiline
             numberOfLines={3}
           />
@@ -130,7 +132,7 @@ const EditProfileModal: React.FC<EditProfileModalProps> = ({
             value={location}
             onChangeText={setLocation}
             placeholder="Đà Nẵng, Việt Nam"
-            placeholderTextColor={palette.slate[400]}
+            placeholderTextColor={palette.slate[500]}
           />
 
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
@@ -363,7 +365,7 @@ export const ProfileScreen: React.FC = () => {
           }}>
             <Card style={styles.emptyCard}>
               <Text style={styles.emptyTitle}>{trip.title}</Text>
-              <Text style={styles.emptyDesc}>{trip.startDate} – {trip.endDate}</Text>
+              <Text style={styles.emptyDesc}>{displayDate(trip.startDate)} – {displayDate(trip.endDate)}</Text>
               <Text style={styles.emptyDesc}>Đã chi {trip.spentTotal.toLocaleString('vi-VN')} ₫ · Xem chuyến đi →</Text>
             </Card>
           </TouchableOpacity>
@@ -392,7 +394,7 @@ export const ProfileScreen: React.FC = () => {
           disabled={signingOut}
         >
           {signingOut ? (
-            <ActivityIndicator color={palette.coral[500]} size="small" />
+            <ActivityIndicator color={palette.coral[800]} size="small" />
           ) : (
             <Text style={styles.signOutText}>🚪 Đăng xuất</Text>
           )}
@@ -403,7 +405,7 @@ export const ProfileScreen: React.FC = () => {
         <Modal animationType="slide" transparent onRequestClose={() => setPostId(undefined)}>
           <View style={styles.modalOverlay}>
             <ScrollView style={styles.modalSheet} contentContainerStyle={{ gap: 14, paddingBottom: 56 }}>
-              <Text style={styles.profileName}>{selectedPost.destinationTag}</Text>
+              <Text style={styles.profileName}>{destinationLabel(selectedPost.destinationTag)}</Text>
               {!!selectedPost.imageUrl && <Image source={{ uri: selectedPost.imageUrl }} style={styles.preview} />}
               <Text style={styles.profileBio}>{selectedPost.caption}</Text>
               <Text>{selectedPost.likesCount} lượt thích · {selectedPost.commentsCount} bình luận</Text>
@@ -508,7 +510,7 @@ const styles = StyleSheet.create({
   statLabel: {
     fontSize: typography.fontSizes['2xs'],
     fontWeight: typography.fontWeights.bold,
-    color: palette.slate[400],
+    color: palette.slate[500],
     marginTop: 2,
   },
   // Tabs
@@ -573,7 +575,7 @@ const styles = StyleSheet.create({
   },
   emptyDesc: {
     fontSize: typography.fontSizes.xs,
-    color: palette.slate[400],
+    color: palette.slate[500],
     textAlign: 'center',
     lineHeight: typography.lineHeights.sm,
   },
@@ -588,7 +590,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.xs,
   },
   signOutText: {
-    color: palette.coral[500],
+    color: palette.coral[800],
     fontWeight: typography.fontWeights.bold,
     fontSize: typography.fontSizes.sm,
   },
@@ -598,7 +600,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     backgroundColor: 'rgba(0,0,0,0.4)',
   },
-  initials: { backgroundColor: '#CCFBF1', alignItems: 'center', justifyContent: 'center' },
+  initials: { backgroundColor: palette.teal[100], alignItems: 'center', justifyContent: 'center' },
   photoPicker: { flexDirection: 'row', gap: 12, alignItems: 'center', paddingVertical: 10 },
   preview: { width: '100%', height: 240, borderRadius: 14 },
   modalSheet: {
@@ -646,7 +648,7 @@ const styles = StyleSheet.create({
     textAlignVertical: 'top',
   },
   errorText: {
-    color: palette.coral[500],
+    color: palette.coral[800],
     fontSize: typography.fontSizes.xs,
     marginTop: spacing.sm,
     textAlign: 'center',
@@ -673,7 +675,7 @@ const styles = StyleSheet.create({
     flex: 2,
     paddingVertical: 12,
     borderRadius: radii.md,
-    backgroundColor: palette.teal[600],
+    backgroundColor: palette.teal[700],
     alignItems: 'center',
   },
   saveBtnText: {

@@ -66,7 +66,7 @@ export class PostRemoteDataSource {
       id: docRef.id,
       likesCount: 0,
       commentsCount: 0,
-      timeAgo: 'Just now',
+      timeAgo: 'Vừa xong',
       createdAt: Date.now(),
       isSynced: true,
     };

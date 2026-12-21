@@ -1,3 +1,5 @@
+import { palette } from '@/core/theme';
+import { displayDate } from '@/core/utils/display';
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
 import { tripDate, tripStatus } from '@/domain/usecases/trip/tripDates';
@@ -46,7 +48,7 @@ export function TripPicker({ createTrip }: { createTrip: () => void }) {
               onPress={() => void selectTrip(trip.id)}>
               <Text style={s.teal}>{selected ? '✓ ' : ''}{tripStatus(trip)}</Text>
               <Text style={s.label} numberOfLines={2}>{trip.title}</Text>
-              <Text style={s.muted}>{trip.startDate} · {money(trip.spentTotal)}</Text>
+              <Text style={s.muted}>{displayDate(trip.startDate)} · {money(trip.spentTotal)}</Text>
             </TouchableOpacity>
           );
         })}
@@ -92,16 +94,16 @@ const s = StyleSheet.create({
   section: { gap: 12 },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   rail: { gap: 8 },
-  trip: { padding: 12, borderRadius: 14, borderWidth: 1, borderColor: '#E2E8F0', maxWidth: 230, gap: 4 },
-  selected: { backgroundColor: '#F0FDFA', borderColor: '#0D9488' },
-  action: { paddingHorizontal: 12, paddingVertical: 10, backgroundColor: '#F1F5F9', borderRadius: 18 },
-  active: { backgroundColor: '#0F766E' },
-  heading: { fontSize: 15, fontWeight: '800', color: '#0F172A' },
-  label: { fontSize: 13, fontWeight: '600', color: '#334155' },
+  trip: { padding: 12, borderRadius: 14, borderWidth: 1, borderColor: palette.slate[200], maxWidth: 230, gap: 4 },
+  selected: { backgroundColor: palette.teal[50], borderColor: palette.teal[700] },
+  action: { paddingHorizontal: 12, paddingVertical: 10, backgroundColor: palette.slate[100], borderRadius: 18 },
+  active: { backgroundColor: palette.teal[700] },
+  heading: { fontSize: 15, fontWeight: '800', color: palette.slate[900] },
+  label: { fontSize: 13, fontWeight: '600', color: palette.slate[700] },
   member: { flexShrink: 1 },
-  teal: { color: '#0F766E', fontSize: 13, fontWeight: '700' },
+  teal: { color: palette.teal[700], fontSize: 13, fontWeight: '700' },
   white: { color: 'white', fontSize: 13, fontWeight: '700' },
   muted: { color: '#526278', fontSize: 12, lineHeight: 18 },
-  track: { height: 7, borderRadius: 4, backgroundColor: '#E2E8F0', marginTop: 6 },
-  fill: { height: 7, borderRadius: 4, backgroundColor: '#0D9488' },
+  track: { height: 7, borderRadius: 4, backgroundColor: palette.slate[200], marginTop: 6 },
+  fill: { height: 7, borderRadius: 4, backgroundColor: palette.teal[700] },
 });

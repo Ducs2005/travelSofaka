@@ -49,7 +49,7 @@ function makePost(id: string, createdAt: number, isSynced = true): TravelPost {
     caption: 'Cafe sáng bên sông Hoài',
     likesCount: 0,
     commentsCount: 0,
-    timeAgo: 'Just now',
+    timeAgo: 'Vừa xong',
     createdAt,
     isSynced,
   };
@@ -139,10 +139,10 @@ async function runTests() {
   // TEST 6: Nhãn thời gian tương đối
   console.log('\n--- Test 6: Nhãn thời gian tương đối ---');
   const now = 1_700_000_000_000;
-  assert(formatRelativeTime(now - 30_000, now) === 'Just now', 'Under 1 minute -> "Just now"');
-  assert(formatRelativeTime(now - 5 * 60_000, now) === '5m ago', '5 minutes -> "5m ago"');
-  assert(formatRelativeTime(now - 3 * 3_600_000, now) === '3h ago', '3 hours -> "3h ago"');
-  assert(formatRelativeTime(now - 2 * 86_400_000, now) === '2d ago', '2 days -> "2d ago"');
+  assert(formatRelativeTime(now - 30_000, now) === 'Vừa xong', 'Under 1 minute -> "Vừa xong"');
+  assert(formatRelativeTime(now - 5 * 60_000, now) === '5 phút trước', '5 minutes -> "5 phút trước"');
+  assert(formatRelativeTime(now - 3 * 3_600_000, now) === '3 giờ trước', '3 hours -> "3 giờ trước"');
+  assert(formatRelativeTime(now - 2 * 86_400_000, now) === '2 ngày trước', '2 days -> "2 ngày trước"');
 
   console.log('\n====================================================');
   await testRecovery(assert);

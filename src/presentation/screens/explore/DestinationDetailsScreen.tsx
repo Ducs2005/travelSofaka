@@ -49,7 +49,7 @@ export const DestinationDetailsScreen: React.FC = () => {
           
           {/* Top Actions */}
           <View style={styles.topNav}>
-            <TouchableOpacity style={styles.circleBtn} onPress={goBack}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Quay lại" style={styles.circleBtn} onPress={goBack}>
               <Text style={styles.backArrow}>←</Text>
             </TouchableOpacity>
             <SavePlace place={destination} />
@@ -69,7 +69,7 @@ export const DestinationDetailsScreen: React.FC = () => {
             <View style={styles.infoGrid}>
               <View style={styles.infoCol}>
                 <Text style={styles.infoLabel}>ƯỚC TÍNH/NGÀY</Text>
-                <Text style={[styles.infoVal, { color: palette.teal[600] }]}>{place.dailyBudget.toLocaleString('vi-VN')} ₫</Text>
+                <Text style={[styles.infoVal, { color: palette.teal[700] }]}>{place.dailyBudget.toLocaleString('vi-VN')} ₫</Text>
               </View>
               <View style={styles.infoCol}>
                 <Text style={styles.infoLabel}>LOẠI HÌNH</Text>
@@ -205,7 +205,7 @@ const styles = StyleSheet.create({
   infoLabel: {
     fontSize: typography.fontSizes['2xs'],
     fontWeight: typography.fontWeights.bold,
-    color: palette.slate[400],
+    color: palette.slate[500],
     marginBottom: 2,
   },
   infoVal: {
