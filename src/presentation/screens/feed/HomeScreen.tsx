@@ -266,11 +266,12 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
 
       {/* COMMENT SHEET */}
       <CommentSheet
+        key={commentTarget?.id}
         post={commentTarget}
         comments={commentTarget ? commentsByPost[commentTarget.id] ?? [] : []}
         onClose={() => setCommentTarget(null)}
         onSubmit={async (body) => {
-          if (commentTarget) await addComment(commentTarget.id, body);
+          return commentTarget ? addComment(commentTarget.id, body) : false;
         }}
       />
     </View>

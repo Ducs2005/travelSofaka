@@ -168,8 +168,8 @@ export class SyncEngine implements ISyncEngine {
       switch (item.tableName) {
         case 'posts':
           if (item.action === 'UPDATE') {
-            if (payload.delta === 1) return await this.postRemote.likePost(payload.id);
-            if (payload.delta === -1) return await this.postRemote.unlikePost(payload.id);
+            if (payload.delta === 1) return await this.postRemote.likePost(payload.id, uid);
+            if (payload.delta === -1) return await this.postRemote.unlikePost(payload.id, uid);
             throw Error('Không xác định được thao tác thích.');
           }
           if (payload.authorUid !== uid) throw Error('Sai tài khoản đăng bài.');

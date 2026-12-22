@@ -19,7 +19,7 @@ interface CommentSheetProps {
   post: TravelPost | null;
   comments: PostComment[];
   onClose: () => void;
-  onSubmit: (body: string) => Promise<void>;
+  onSubmit: (body: string) => Promise<boolean>;
 }
 
 /** Khung bình luận của một bài viết (Firestore subcollection posts/{id}/comments) */
@@ -38,8 +38,7 @@ export const CommentSheet: React.FC<CommentSheetProps> = ({
 
     setIsSending(true);
     try {
-      await onSubmit(trimmed);
-      setBody('');
+      if (await onSubmit(trimmed)) setBody('');
     } finally {
       setIsSending(false);
     }
@@ -80,6 +79,7 @@ export const CommentSheet: React.FC<CommentSheetProps> = ({
           <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
             <View style={styles.inputRow}>
               <TextInput
+                editable={!isSending}
                 style={styles.input}
                 value={body}
                 onChangeText={setBody}

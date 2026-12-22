@@ -52,7 +52,7 @@ interface SocialState {
   publishPost: (input: PublishPostInput) => Promise<TravelPost>;
   toggleLike: (postId: string) => Promise<void>;
   loadComments: (postId: string) => Promise<void>;
-  addComment: (postId: string, body: string) => Promise<void>;
+  addComment: (postId: string, body: string) => Promise<boolean>;
   syncPending: (paused?: boolean) => Promise<SyncResult | undefined>;
   refreshPendingCount: () => Promise<void>;
   clearError: () => void;
@@ -182,8 +182,9 @@ export const useSocialStore = create<SocialState>((set, get) => ({
         authorAvatar: author.avatar,
         body,
       });
-      if (token !== session) return;
+      if (token !== session) return false;
       set((state) => ({
+        error: null,
         commentsByPost: {
           ...state.commentsByPost,
           [postId]: [...(state.commentsByPost[postId] ?? []), comment],
@@ -192,9 +193,11 @@ export const useSocialStore = create<SocialState>((set, get) => ({
           post.id === postId ? { ...post, commentsCount: post.commentsCount + 1 } : post
         ),
       }));
-    } catch (_error) {
-      if (token !== session) return;
-      set({ error: 'Cần kết nối mạng để bình luận.' });
+      return true;
+    } catch (error) {
+      if (token !== session) return false;
+      set({ error: displayError(error, 'Không gửi được bình luận.') });
+      return false;
     }
   },
 
