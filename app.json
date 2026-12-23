@@ -4,7 +4,7 @@
     "slug": "travel-sofaka",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/sofaka.png",
     "userInterfaceStyle": "light",
     "newArchEnabled": true,
     "splash": {
@@ -18,13 +18,14 @@
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon.png",
+        "foregroundImage": "./assets/sofaka-foreground.png",
+        "monochromeImage": "./assets/sofaka-monochrome.png",
         "backgroundColor": "#0D9488"
       },
       "package": "com.travelsofaka.app"
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/sofaka-favicon.png"
     },
     "plugins": [
       "expo-sqlite",
