@@ -36,10 +36,9 @@ PostRepositoryImpl → SQLite (posts_cache, post_likes, sync_queue)
 ```
 
 ### Đọc (offline-first)
-1. Đọc bài công khai đã đồng bộ và bài chờ của đúng tài khoản hiện tại từ SQLite.
-2. Gọi Firestore để làm mới; thành công thì ghi đè cache (`INSERT OR REPLACE`).
-3. Gộp 2 nguồn bằng `mergeFeedPosts()`: bài chờ của tài khoản hiện tại được giữ, bỏ trùng theo `id`, sắp xếp mới nhất trước.
-4. Mất mạng → dùng cache; cache trống → dùng dữ liệu mẫu (`seedDemoPosts`) để UI không trắng.
+1. Tải bảng tin từ máy chủ Firestore. Danh sách mới, kể cả danh sách trống, thay thế bảng tin đã lưu trong SQLite.
+2. Gộp bảng tin với bài chờ của tài khoản hiện tại bằng `mergeFeedPosts()`, bỏ trùng theo `id` và sắp xếp mới nhất trước.
+3. Khi Firestore không phản hồi, dùng bảng tin đã lưu và các bài đang chờ. Nếu chưa có dữ liệu cục bộ, báo lỗi tải cho người dùng.
 
 ### Ghi khi đăng bài
 1. Tạo ID ổn định và sao chép ảnh vào thư mục tài liệu riêng của app bằng `expo-file-system`.
@@ -138,11 +137,11 @@ npm run test:social-e2e # 7 bước end-to-end: Auth → Cloudinary → Firestor
 
 2. **Firestore rules:** `firebase deploy --only firestore:rules` (file nguồn: `src/core/firebase/firestore.rules`).
 
-3. **Tài khoản Cloudinary** (miễn phí 25GB, không cần thẻ): Settings → Upload → *Add upload preset* →
-   Signing mode **Unsigned** → điền `EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME` và
-   `EXPO_PUBLIC_CLOUDINARY_UPLOAD_PRESET` vào `.env`.
-   Nếu thiếu 2 biến này, mọi lần upload ảnh đều thất bại (bài viết nằm ở trạng thái “Chờ đồng bộ”
-   rồi tạm dừng sau 5 lần thử).
+3. **Cloudinary**. Trong Settings → Upload, tạo hai preset **Unsigned** và đặt thư mục ở preset.
+   Điền cloud name vào `EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME`.
+   - Ảnh bài viết (`travel_sofaka/posts`): `EXPO_PUBLIC_CLOUDINARY_UPLOAD_PRESET`.
+   - Ảnh đại diện (`travel_sofaka/avatars`): `EXPO_PUBLIC_CLOUDINARY_AVATAR_UPLOAD_PRESET`.
+   Sau khi đổi preset trong `.env`, khởi động lại Metro rồi tải lại app trước khi thử gửi lại bài trong hàng đợi.
 
 4. **Kiểm tra nhanh bằng Node** (không cần mở app):
    ```bash

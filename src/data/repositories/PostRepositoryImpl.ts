@@ -5,7 +5,6 @@ import {
   PostComment,
   TravelPost,
 } from '@/domain/entities/post';
-import { formatRelativeTime } from '@/core/utils/relativeTime';
 import { PostLocalDataSource } from '../datasources/local/sqlite/PostLocalDataSource';
 import { SyncQueueLocalDataSource } from '../datasources/local/sqlite/SyncQueueLocalDataSource';
 import { PostRemoteDataSource } from '../datasources/remote/firestore/PostRemoteDataSource';
@@ -19,11 +18,13 @@ function randomSuffix(): string {
 
 /**
  * OFF-02: Repository đọc/ghi Offline-First cho bảng tin.
- * - Đọc: trả dữ liệu tức thì từ SQLite (posts_cache), làm mới từ Firestore khi có mạng.
+ * - Đọc: ưu tiên ảnh chụp bảng tin từ Firestore, dùng SQLite khi mất kết nối.
  * - Ghi: luôn ghi được vào SQLite; khi ngoại tuyến bản ghi được đánh dấu is_synced = 0
  *   và xếp vào sync_queue để Sync Engine đẩy lên Cloud Firestore sau.
  */
 export class PostRepositoryImpl implements IPostRepository {
+  private feedRequest = 0;
+
   constructor(
     private readonly localDataSource: PostLocalDataSource = new PostLocalDataSource(),
     private readonly syncQueue: SyncQueueLocalDataSource = new SyncQueueLocalDataSource(),
@@ -33,20 +34,23 @@ export class PostRepositoryImpl implements IPostRepository {
   async getFeedPosts(): Promise<TravelPost[]> {
     const uid = this.syncQueue.currentUid();
     if (!uid) return [];
-    let posts = await this.localDataSource.getCachedPosts(uid);
+    const request = ++this.feedRequest;
+    const isCurrent = () => request === this.feedRequest && this.syncQueue.currentUid() === uid;
+    let remotePosts: TravelPost[];
     try {
-      const remotePosts = await this.remote.getFeedPosts();
-      if (this.syncQueue.currentUid() !== uid) return [];
-      if (remotePosts.length > 0) {
-        await this.localDataSource.savePosts(remotePosts);
-        posts = mergeFeedPosts(posts, remotePosts);
-      }
-    } catch {
-      // Keep the account-filtered cache when the server is unavailable.
+      remotePosts = await this.remote.getFeedPosts();
+    } catch (error) {
+      if (!isCurrent()) return [];
+      const cached = await this.localDataSource.getCachedPosts(uid);
+      if (!isCurrent()) return [];
+      if (!cached.length) throw error;
+      return this.localDataSource.withPendingLikes(cached, uid);
     }
-    if (this.syncQueue.currentUid() !== uid) return [];
-    if (!posts.length) posts = await this.seedDemoPosts();
-    return this.localDataSource.withPendingLikes(posts, uid);
+    if (!isCurrent()) return [];
+    await this.localDataSource.saveFeedPosts(remotePosts, isCurrent);
+    const cached = await this.localDataSource.getCachedPosts(uid);
+    if (!isCurrent()) return [];
+    return this.localDataSource.withPendingLikes(mergeFeedPosts(cached, remotePosts), uid);
   }
 
   async createPost(input: CreatePostInput): Promise<TravelPost> {
@@ -122,43 +126,5 @@ export class PostRepositoryImpl implements IPostRepository {
         await this.syncQueue.enqueue('posts', 'UPDATE', { id: postId, delta }, tx, uid);
       }
     });
-  }
-
-  /** Dữ liệu mẫu cho lần chạy đầu tiên (khi cả Firestore và SQLite đều trống) */
-  private async seedDemoPosts(): Promise<TravelPost[]> {
-    const now = Date.now();
-    const seeds: TravelPost[] = [
-      {
-        id: 'post_seed_hoian',
-        authorUid: 'user_minhanh',
-        authorName: 'Minh Anh',
-        authorAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120',
-        destinationTag: '📍 Hoi An Ancient Town',
-        imageUrl: 'https://images.unsplash.com/photo-1559592413-7cec4d0cae2b?w=800',
-        caption: 'Cả nhóm đi thuyền ngắm đèn lồng, ăn cao lầu và bánh mì Phượng! 🏮🛶',
-        likesCount: 128,
-        commentsCount: 14,
-        timeAgo: formatRelativeTime(now - 2 * 3600000),
-        createdAt: now - 2 * 3600000,
-        isSynced: true,
-      },
-      {
-        id: 'post_seed_dalat',
-        authorUid: 'user_baobao',
-        authorName: 'Bảo Bảo',
-        authorAvatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=120',
-        destinationTag: '📍 Da Lat Pine Hills',
-        imageUrl: 'https://images.unsplash.com/photo-1506973035872-a4ec16b8e8d9?w=800',
-        caption: 'Cà phê sáng giữa rừng thông se lạnh ☕🌲',
-        likesCount: 94,
-        commentsCount: 8,
-        timeAgo: formatRelativeTime(now - 86400000),
-        createdAt: now - 86400000,
-        isSynced: true,
-      },
-    ];
-
-    await this.localDataSource.savePosts(seeds);
-    return seeds;
   }
 }

@@ -205,7 +205,7 @@ export const ProfileScreen: React.FC = () => {
   const handleSaveProfile = async (data: ProfileDraft) => {
     if (!user) return;
     await saveProfile(user.uid, data,
-      (uri, uid) => createPostImageStorage().uploadPostImage(uri, uid),
+      (uri, uid) => createPostImageStorage().uploadAvatarImage(uri, uid),
       changes => authRepo.updateProfile(changes));
   };
 

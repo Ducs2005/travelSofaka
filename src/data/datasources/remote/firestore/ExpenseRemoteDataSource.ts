@@ -1,13 +1,11 @@
 import {
   collection,
   deleteDoc, documentId, getDocsFromServer,
-  getDocs,
   addDoc,
   setDoc,
   doc,
   query,
   where,
-  orderBy,
   serverTimestamp,
   Timestamp,
 } from 'firebase/firestore';
@@ -24,12 +22,8 @@ export class ExpenseRemoteDataSource {
   private col = collection(db, 'expenses');
 
   async getExpensesByTrip(tripId: string): Promise<ExpenseItem[]> {
-    const q = query(
-      this.col,
-      where('tripId', '==', tripId),
-      orderBy('createdAt', 'desc')
-    );
-    const snap = await getDocs(q);
+    const q = query(this.col, where('tripId', '==', tripId));
+    const snap = await getDocsFromServer(q);
     return snap.docs.map((d) => {
       const data = d.data();
       return {

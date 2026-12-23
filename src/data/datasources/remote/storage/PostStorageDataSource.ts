@@ -23,6 +23,10 @@ export class PostStorageDataSource implements PostImageStorage {
     return getDownloadURL(storageRef);
   }
 
+  uploadAvatarImage(localUri: string, userUid: string): Promise<string> {
+    return this.uploadPostImage(localUri, userUid);
+  }
+
   private async readAsBlob(uri: string): Promise<Blob> {
     const response = await fetch(uri);
     return response.blob();

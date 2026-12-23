@@ -9,9 +9,8 @@ export class AuthRepositoryImpl implements IAuthRepository {
     return remote.loginWithEmail(email, password);
   }
 
-  async loginWithGoogle(): Promise<UserProfile> {
-    // Google Sign-in cần EAS Build (không dùng được trong Expo Go)
-    throw new Error('Google Sign-in chưa hỗ trợ trong Expo Go. Dùng Email/Password.');
+  async loginWithGoogle(): Promise<UserProfile | null> {
+    return remote.loginWithGoogle();
   }
 
   async registerWithEmail(email: string, password: string, name: string): Promise<UserProfile> {

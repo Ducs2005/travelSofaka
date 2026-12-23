@@ -7,9 +7,10 @@ import {
   onAuthStateChanged,
   User,
 } from 'firebase/auth';
-import { doc, setDoc, getDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, setDoc, getDoc, updateDoc, serverTimestamp, runTransaction } from 'firebase/firestore';
 import { auth, db } from '@/core/firebase/firebaseConfig';
 import { UserProfile } from '@/domain/entities/user';
+import { clearGoogleSignIn, signInWithGoogle } from './googleSignIn';
 
 /** Map Firebase User → UserProfile domain entity */
 function mapFirebaseUser(user: User, extra?: Partial<UserProfile>): UserProfile {
@@ -36,6 +37,34 @@ export class AuthRemoteDataSource {
       return snap.data() as UserProfile;
     }
     return mapFirebaseUser(credential.user);
+  }
+
+  /** Đăng nhập bằng Google và chỉ tạo hồ sơ khi chưa có. */
+  async loginWithGoogle(): Promise<UserProfile | null> {
+    try {
+      const credential = await signInWithGoogle(auth);
+      if (!credential) return null;
+
+      const profileRef = doc(db, 'users', credential.user.uid);
+      try {
+        return await runTransaction(db, async transaction => {
+          const snap = await transaction.get(profileRef);
+          if (snap.exists()) return snap.data() as UserProfile;
+
+          const profile = mapFirebaseUser(credential.user);
+          transaction.set(profileRef, { ...profile, createdAt: serverTimestamp() });
+          return profile;
+        });
+      } catch (error) {
+        if (auth.currentUser?.uid === credential.user.uid) {
+          await signOut(auth);
+        }
+        throw error;
+      }
+    } catch (error) {
+      await clearGoogleSignIn().catch(() => {});
+      throw error;
+    }
   }
 
   /** Đăng ký tài khoản mới */
@@ -69,6 +98,7 @@ export class AuthRemoteDataSource {
   /** Đăng xuất */
   async logout(): Promise<void> {
     await signOut(auth);
+    await clearGoogleSignIn().catch(() => {});
   }
 
   /** Lấy user đang đăng nhập */

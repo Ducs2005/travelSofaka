@@ -1,6 +1,16 @@
 # BẢNG PHÂN CHIA NHIỆM VỤ DỰ ÁN TRAVELSOFAKA (TRIPMATE)
 **Cross-Platform Mobile App Development - Capstone Project**
 
+## Chạy đăng nhập Google
+
+Bật **Google** trong **Firebase Authentication → Sign-in method**. Dùng các OAuth Client ID của cùng dự án Firebase và điền vào `.env` theo [mẫu cấu hình](.env.example).
+
+- **Android** cần `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` (OAuth Client ID loại **Web application**). Đăng ký package `com.travelsofaka.app` và thêm SHA-1 của khóa ký bản build trong **Firebase → Project settings → Your apps**. Chạy `npx expo run:android` để tạo và mở bản build có Google Sign-In.
+- **iOS** cần thêm `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` (OAuth Client ID loại **iOS** của bundle `com.travelsofaka.app`). Expo đăng ký URL scheme khi build. Chạy `npx expo run:ios` trên macOS hoặc tạo bản build bằng EAS.
+- **Web** dùng cấu hình Firebase Web có sẵn. Thêm tên miền chạy app (kể cả `localhost` khi chạy cục bộ) vào **Firebase Authentication → Settings → Authorized domains**, rồi chạy `npm run web`.
+
+Đăng nhập Google trên Android/iOS cần bản build của app có module native. [Hướng dẫn Google Sign-In của Expo](https://docs.expo.dev/guides/google-authentication/).
+
 ---
 
 ## 1. THÔNG TIN CHUNG DỰ ÁN

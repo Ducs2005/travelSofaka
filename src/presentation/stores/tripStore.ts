@@ -71,9 +71,10 @@ export const useTripStore = create<TripState>((set, get) => {
         const cached = await tripRepository.getLocalTrips(uid);
         if (token !== session) return;
         activate(cached[0] ?? null, cached);
-        set({ isLoading: false });
+        if (cached.length) set({ isLoading: false });
         const trips = await tripRepository.getTrips(uid);
         if (token !== session) return;
+        if (!cached.length) set({ isLoading: false });
         const known = new Set(get().trips.map(t => t.id));
         const merged = [...get().trips, ...trips.filter(t => !known.has(t.id))];
         if (!get().activeTrip && !get().isLoading) activate(merged[0] ?? null, merged);

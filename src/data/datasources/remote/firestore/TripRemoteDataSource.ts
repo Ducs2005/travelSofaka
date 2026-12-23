@@ -2,14 +2,12 @@ import {
   collection,
   documentId, getDocsFromServer, writeBatch, deleteDoc, limit,
   doc,
-  getDocs,
   getDoc,
   addDoc,
   setDoc,
   updateDoc,
   query,
   where,
-  orderBy,
   serverTimestamp,
   Timestamp,
 } from 'firebase/firestore';
@@ -27,12 +25,9 @@ export class TripRemoteDataSource {
   private col = collection(db, 'trips');
 
   async getTrips(uid: string): Promise<TripPlan[]> {
-    const q = query(
-      this.col,
-      where('joinedMemberUids', 'array-contains', uid),
-      orderBy('createdAt', 'desc')
-    );
-    const snap = await getDocs(q);
+    // SQLite already orders the trips by selection and creation date.
+    const q = query(this.col, where('joinedMemberUids', 'array-contains', uid));
+    const snap = await getDocsFromServer(q);
     return snap.docs.map((d) => {
       const data = d.data();
       return {

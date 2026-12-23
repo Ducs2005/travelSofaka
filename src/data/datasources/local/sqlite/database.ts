@@ -64,6 +64,10 @@ export async function initDatabase(db: SQLite.SQLiteDatabase): Promise<void> {
     CREATE TABLE IF NOT EXISTS post_likes (
       uid TEXT NOT NULL, post_id TEXT NOT NULL, PRIMARY KEY(uid, post_id)
     );
+    DELETE FROM post_likes WHERE post_id IN ('post_seed_hoian', 'post_seed_dalat');
+    DELETE FROM sync_queue WHERE table_name = 'posts' AND action = 'UPDATE'
+      AND json_valid(payload_json)
+      AND json_extract(payload_json, '$.id') IN ('post_seed_hoian', 'post_seed_dalat');
     UPDATE sync_queue SET owner_uid = CASE
       WHEN table_name='posts' AND action='INSERT' THEN json_extract(payload_json, '$.authorUid')
       WHEN table_name='trips' AND coalesce(json_array_length(payload_json, '$.joinedMemberUids'), 1) <= 1
@@ -130,9 +134,13 @@ async function preserveLegacyImages(db: SQLite.SQLiteDatabase) {
   }
 }
 
-/** Nâng cấp CSDL cũ (Sprint 1) — bổ sung cột is_synced cho bảng posts_cache */
 async function migratePostsCache(db: SQLite.SQLiteDatabase): Promise<void> {
   const columns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(posts_cache);');
-  if (columns.some((column) => column.name === 'is_synced')) return;
-  await db.execAsync('ALTER TABLE posts_cache ADD COLUMN is_synced INTEGER NOT NULL DEFAULT 1;');
+  if (!columns.some(column => column.name === 'is_synced')) {
+    await db.execAsync('ALTER TABLE posts_cache ADD COLUMN is_synced INTEGER NOT NULL DEFAULT 1;');
+  }
+  if (!columns.some(column => column.name === 'is_in_feed')) {
+    await db.execAsync('ALTER TABLE posts_cache ADD COLUMN is_in_feed INTEGER NOT NULL DEFAULT 1;');
+  }
+  await db.execAsync("DELETE FROM posts_cache WHERE id IN ('post_seed_hoian', 'post_seed_dalat');");
 }

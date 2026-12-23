@@ -1,14 +1,16 @@
 import { File } from 'expo-file-system';
+import { fetch } from 'expo/fetch';
+import { Platform } from 'react-native';
 import { compressImageForUpload } from './imageCompression';
 import type { CompressedImage } from './imageCompression';
 import type { PostImageStorage } from './PostImageStorage';
 
 const CLOUD_NAME = process.env.EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME;
-const UPLOAD_PRESET = process.env.EXPO_PUBLIC_CLOUDINARY_UPLOAD_PRESET;
+const POST_UPLOAD_PRESET = process.env.EXPO_PUBLIC_CLOUDINARY_UPLOAD_PRESET;
+const AVATAR_UPLOAD_PRESET = process.env.EXPO_PUBLIC_CLOUDINARY_AVATAR_UPLOAD_PRESET;
 
 interface CloudinaryUploadResponse {
   secure_url?: string;
-  public_id?: string;
   error?: { message?: string };
 }
 
@@ -21,18 +23,23 @@ export class CloudinaryStorageDataSource implements PostImageStorage {
     return compressImageForUpload(localUri);
   }
 
-  async uploadPostImage(localUri: string, _authorUid: string): Promise<string> {
-    if (!CLOUD_NAME || !UPLOAD_PRESET) {
-      throw new Error(
-        'Chưa cấu hình EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME / EXPO_PUBLIC_CLOUDINARY_UPLOAD_PRESET trong .env'
-      );
-    }
+  uploadPostImage(localUri: string): Promise<string> {
+    return this.uploadImage(localUri, POST_UPLOAD_PRESET);
+  }
 
+  uploadAvatarImage(localUri: string): Promise<string> {
+    return this.uploadImage(localUri, AVATAR_UPLOAD_PRESET);
+  }
+
+  private async uploadImage(localUri: string, preset: string | undefined): Promise<string> {
+    if (!CLOUD_NAME || !preset) throw new Error('Chưa cấu hình preset tải ảnh Cloudinary.');
     const compressed = await this.compressImage(localUri);
     const formData = new FormData();
-    formData.append('upload_preset', UPLOAD_PRESET);
-    // Expo fetch reads multipart bytes from File. A plain URI object has no bytes().
-    formData.append('file', new File(compressed.uri));
+    formData.append('upload_preset', preset);
+    const image = Platform.OS === 'web'
+      ? await (await fetch(compressed.uri)).blob()
+      : new File(compressed.uri);
+    formData.append('file', image, 'image.jpg');
 
     const response = await fetch(
       `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/image/upload`,
@@ -40,7 +47,7 @@ export class CloudinaryStorageDataSource implements PostImageStorage {
     );
     const json = (await response.json()) as CloudinaryUploadResponse;
 
-    if (!response.ok || !json.secure_url) {
+    if (!response.ok || !json.secure_url?.startsWith('https://')) {
       throw new Error(json.error?.message ?? 'Upload ảnh lên Cloudinary thất bại.');
     }
     return json.secure_url;

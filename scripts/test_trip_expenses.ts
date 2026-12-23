@@ -46,12 +46,18 @@ const base = '../src/data/datasources/';
 const auth = { currentUser: { uid: 'alice' } };
 let fetchExpenses: (id: string) => Promise<ExpenseItem[]> = async () => [];
 let remoteTrips: TripPlan[] = [];
+let remoteTripsError: Error | undefined;
 let failAI = false;
 stub('expo-sqlite', { openDatabaseAsync: async () => sqlite });
 stub('../src/core/firebase/firebaseConfig', { auth });
 stub(base + 'sync', { syncEngine: { syncNow: async () => {} } });
 stub(base + 'remote/firestore/TripRemoteDataSource', {
-  TripRemoteDataSource: class { async getTrips() { return remoteTrips; } },
+  TripRemoteDataSource: class {
+    async getTrips() {
+      if (remoteTripsError) throw remoteTripsError;
+      return remoteTrips;
+    }
+  },
 });
 stub(base + 'remote/firestore/ExpenseRemoteDataSource', {
   ExpenseRemoteDataSource: class { getExpensesByTrip(id: string) { return fetchExpenses(id); } },
@@ -236,12 +242,25 @@ test('Trip and receipt lifecycle on disk', async t => {
   await t.test('logout clears data, shared trip selection belongs to each user', async () => {
     useAuthStore.getState().logout();
     assert.equal(expenses().expenses.length, 0);
+    remoteTripsError = new Error('Firestore query failed');
     await login('bob');
     assert.equal(trips().trips.length, 0);
+    assert.equal(trips().error, 'Không tải được chuyến đi.');
+    assert.equal(trips().isLoading, false);
+
+    remoteTripsError = undefined;
     remoteTrips = [{ ...draft, id: 'shared', joinedMemberUids: ['bob', 'alice'], creatorUid: 'bob',
       createdAt: Date.now(), spentTotal: 0, activities: [], isSynced: true }];
     await trips().restore();
     await settle();
+    assert.equal(trips().error, null);
+    assert.equal(trips().activeTrip?.id, 'shared');
+
+    remoteTripsError = new Error('Firestore unavailable');
+    await trips().restore();
+    assert.equal(trips().activeTrip?.id, 'shared');
+    assert.equal(trips().error, null);
+    remoteTripsError = undefined;
     await trips().selectTrip('shared');
     await settle();
     await login('alice');

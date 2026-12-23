@@ -32,7 +32,14 @@ export class TripRepositoryImpl implements ITripRepository {
 
   async getTrips(uid = auth.currentUser?.uid): Promise<TripPlan[]> {
     if (!uid) return [];
-    const trips = await remote.getTrips(uid).catch(() => []);
+    let trips: TripPlan[];
+    try {
+      trips = await remote.getTrips(uid);
+    } catch (error) {
+      const cached = await this.getLocalTrips(uid);
+      if (cached.length) return cached;
+      throw error;
+    }
     if (trips.length) {
       await writeTransaction(async tx => {
         for (const trip of trips) {

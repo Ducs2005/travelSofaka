@@ -84,6 +84,7 @@ export const useSocialStore = create<SocialState>((set, get) => ({
         posts, likedPostIds,
         isLoading: false,
         isRefreshing: false,
+        error: null,
       });
     } catch (error) {
       if (token !== session || request !== feedRequest) return;

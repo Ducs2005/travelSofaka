@@ -48,7 +48,8 @@ export class PostLocalDataSource {
     const db = await getDatabase();
     const rows = await db.getAllAsync<PostCacheRow>(
       `SELECT * FROM posts_cache
-       WHERE (is_synced=1 AND image_url LIKE 'https://%') OR author_uid=?
+       WHERE (is_synced=1 AND is_in_feed=1 AND (image_url LIKE 'https://%' OR image_url=''))
+         OR (is_synced=0 AND author_uid=?)
        ORDER BY created_at DESC`, [uid]
     );
     return rows.map(rowToPost);
@@ -77,10 +78,16 @@ export class PostLocalDataSource {
     );
   }
 
-  async savePosts(posts: TravelPost[]): Promise<void> {
-    for (const post of posts) {
-      await this.savePost(post);
-    }
+  async saveFeedPosts(posts: TravelPost[], isCurrent: () => boolean): Promise<void> {
+    await writeTransaction(async tx => {
+      if (!isCurrent()) return;
+      // Keep historical rows available to the profile and keep offline drafts intact.
+      await tx.runAsync('UPDATE posts_cache SET is_in_feed=0 WHERE is_in_feed=1 AND is_synced=1');
+      for (const post of posts) {
+        if (await tx.getFirstAsync('SELECT id FROM posts_cache WHERE id=? AND is_synced=0', [post.id])) continue;
+        await this.savePost(post, tx);
+      }
+    });
   }
 
   async likedIds(uid: string) {

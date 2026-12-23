@@ -68,7 +68,8 @@ export const CREATE_POSTS_CACHE_TABLE = `
     comments_count INTEGER NOT NULL DEFAULT 0,
     time_ago TEXT NOT NULL,
     created_at INTEGER NOT NULL,
-    is_synced INTEGER NOT NULL DEFAULT 1
+    is_synced INTEGER NOT NULL DEFAULT 1,
+    is_in_feed INTEGER NOT NULL DEFAULT 1
   );
 `;
 

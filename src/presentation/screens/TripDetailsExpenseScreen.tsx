@@ -43,7 +43,7 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
   } = useExpenseStore();
 
   const uid = useAuthStore(state => state.user?.uid);
-  const { activeTrip, deleteTrip, isLoading: busy, error: tripError } = useTripStore();
+  const { activeTrip, deleteTrip, restore, isLoading: busy, error: tripError } = useTripStore();
   const { navigate } = useAppNavigation();
   const createTrip = () => navigate('TRIP_PLANNER', { newTrip: true });
   const confirmDelete = (item?: ExpenseItem) => {
@@ -90,10 +90,18 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
         {!activeTrip && (
           <View style={[styles.contentPadding, { marginTop: 20 }]}>
             <Text style={styles.dailyScheduleTitle}>{busy ? 'Đang tải…' : 'Chuyến đi của bạn'}</Text>
-            <Text style={styles.activityDesc}>{tripError || 'Tạo chuyến đi để lên lịch và theo dõi chi phí.'}</Text>
-            <TouchableOpacity disabled={busy} style={styles.coralScanBtn} onPress={createTrip}>
-              <Text style={styles.coralScanBtnText}>+ Tạo chuyến đi</Text>
-            </TouchableOpacity>
+            {!busy && (
+              <>
+                <Text style={styles.activityDesc}>{tripError || 'Tạo chuyến đi để lên lịch và theo dõi chi phí.'}</Text>
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  style={styles.coralScanBtn}
+                  onPress={tripError ? () => void restore() : createTrip}
+                >
+                  <Text style={styles.coralScanBtnText}>{tripError ? 'Thử tải lại' : '+ Tạo chuyến đi'}</Text>
+                </TouchableOpacity>
+              </>
+            )}
           </View>
         )}
         {activeTrip && <>

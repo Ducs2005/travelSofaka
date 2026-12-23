@@ -1,6 +1,7 @@
 import {
   collection,
   getDocs,
+  getDocsFromServer,
   addDoc,
   runTransaction,
   writeBatch,
@@ -39,7 +40,7 @@ export class PostRemoteDataSource {
 
   async getFeedPosts(): Promise<TravelPost[]> {
     const q = query(this.col, orderBy('createdAt', 'desc'), limit(50));
-    const snap = await getDocs(q);
+    const snap = await getDocsFromServer(q);
     return snap.docs.filter(d => !d.metadata.hasPendingWrites).map((d) => {
       const data = d.data();
       const createdAt = timestampToMs(data.createdAt);

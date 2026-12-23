@@ -11,6 +11,30 @@ import { RequestPasswordResetUseCase } from '@/domain/usecases/auth/AuthUseCases
 const authRepo = new AuthRepositoryImpl();
 const resetPassword = new RequestPasswordResetUseCase(authRepo);
 
+function googleLoginError(error: unknown): string {
+  switch ((error as { code?: string } | null)?.code) {
+    case 'auth/google-native-unavailable':
+      return 'Đăng nhập Google cần bản build của TravelSofaka có tích hợp Google Sign-In.';
+    case 'auth/google-client-id-missing':
+    case 'auth/unauthorized-domain':
+    case 'auth/operation-not-allowed':
+    case '10': // Google Play services DEVELOPER_ERROR
+      return 'Cấu hình đăng nhập Google chưa hoàn tất.';
+    case 'auth/popup-blocked':
+      return 'Hãy cho phép cửa sổ bật lên rồi thử lại.';
+    case 'auth/account-exists-with-different-credential':
+      return 'Email này đã dùng phương thức đăng nhập khác. Hãy đăng nhập bằng phương thức đó.';
+    case 'PLAY_SERVICES_NOT_AVAILABLE':
+      return 'Vui lòng cài đặt hoặc cập nhật Dịch vụ Google Play rồi thử lại.';
+    case 'auth/network-request-failed':
+    case 'unavailable':
+    case '7': // Google Play services NETWORK_ERROR
+      return 'Kiểm tra kết nối mạng rồi thử lại.';
+    default:
+      return 'Không thể đăng nhập bằng Google. Vui lòng thử lại.';
+  }
+}
+
 export const LoginScreen: React.FC = () => {
   const { navigate } = useAppNavigation();
   const { setUser, setLoading, setError, isLoading, error } = useAuthStore();
@@ -45,6 +69,7 @@ export const LoginScreen: React.FC = () => {
   };
 
   const handleLogin = async () => {
+    if (useAuthStore.getState().isLoading) return;
     if (!email.trim() || !password.trim()) {
       setError('Vui lòng nhập email và mật khẩu');
       return;
@@ -62,7 +87,24 @@ export const LoginScreen: React.FC = () => {
     }
   };
 
+  const handleGoogleLogin = async () => {
+    if (useAuthStore.getState().isLoading) return;
+    setError(null);
+    setLoading(true);
+    try {
+      const user = await authRepo.loginWithGoogle();
+      if (!user) return;
+      setUser(user);
+      navigate('HOME');
+    } catch (e: unknown) {
+      setError(googleLoginError(e));
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleRegister = async () => {
+    if (useAuthStore.getState().isLoading) return;
     if (!email.trim() || !password.trim() || !displayName.trim()) {
       setError('Vui lòng nhập đầy đủ thông tin');
       return;
@@ -165,6 +207,16 @@ export const LoginScreen: React.FC = () => {
             {resetMode ? 'Quay lại đăng nhập' : 'Quên mật khẩu?'}
           </Text>
         )}
+        {!isLoading && !resetMode && !isRegisterMode && (
+          <Button
+            title="Đăng nhập bằng Google"
+            variant="outline"
+            icon={<Image source={require('../../../../assets/google-g.png')} style={styles.googleIcon} accessible={false} />}
+            style={styles.googleButton}
+            textStyle={styles.googleButtonText}
+            onPress={handleGoogleLogin}
+          />
+        )}
         {!isLoading && !resetMode && (
           <Text style={styles.footerPrompt}>
             {isRegisterMode ? 'Đã có tài khoản? ' : 'Chưa có tài khoản? '}
@@ -237,6 +289,18 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     paddingVertical: spacing.md,
     fontWeight: typography.fontWeights.bold,
+  },
+  googleIcon: {
+    width: 20,
+    height: 20,
+  },
+  googleButton: {
+    borderColor: '#747775',
+  },
+  googleButtonText: {
+    color: '#1F1F1F',
+    fontSize: typography.fontSizes.sm,
+    fontWeight: typography.fontWeights.medium,
   },
   footerPrompt: {
     textAlign: 'center',
