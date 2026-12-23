@@ -729,6 +729,9 @@ dialog form {
   padding: 22px 24px 0;
 }
 dialog footer {
+  position: sticky;
+  bottom: 0;
+  background: white;
   padding: 16px 0;
   margin-top: 20px;
 }
@@ -1021,5 +1024,96 @@ dd {
   td:first-child,
   th:first-child {
     padding-left: 14px;
+  }
+}
+fieldset.formgrid {
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.image-field {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.image-field strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+.image-field input[hidden] {
+  display: none;
+}
+.image-drop {
+  padding: 12px 16px;
+  color: var(--teal);
+  border: 1px dashed #8ebbb5;
+  border-radius: 12px;
+  background: #f5fbfa;
+  gap: 18px;
+  min-height: 104px;
+  text-align: left;
+}
+.image-drop.dragging,
+.image-drop:hover {
+  background: #e6f7f2;
+  border-color: var(--teal);
+}
+.image-drop > * {
+  pointer-events: none;
+}
+.image-drop img {
+  background: #e1f2ef;
+  width: 36%;
+  height: 100px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+.image-drop span {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+.image-drop b,
+.image-hint {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.image-drop b {
+  font-weight: 600;
+  font-size: 13px;
+}
+.image-drop small,
+.image-hint {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.image-hint {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.image-field label {
+  font-size: 12px;
+  color: var(--muted);
+}
+.image-field label input {
+  color: #334455;
+  font-size: 13px;
+}
+@media (max-width: 580px) {
+  .image-drop {
+    padding: 10px;
+    gap: 10px;
+  }
+  .image-drop img {
+    height: 84px;
+    width: 32%;
+  }
+  .image-drop small {
+    font-size: 11px;
   }
 }

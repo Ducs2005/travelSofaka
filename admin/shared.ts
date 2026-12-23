@@ -1,5 +1,8 @@
 import type { CatalogPlace } from '../src/presentation/screens/explore/destinations';
 
+export const imageTypes = ['image/jpeg','image/png','image/webp'];
+export const maxImageBytes = 10 * 1024 * 1024;
+
 export type Destination = CatalogPlace & { hidden: boolean };
 type Entry = { id: string; createdAt: number };
 export type Account = Entry & {

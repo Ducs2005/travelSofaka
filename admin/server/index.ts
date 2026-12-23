@@ -1,7 +1,8 @@
 import express, { type ErrorRequestHandler } from 'express';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { authorize, command, Problem } from './actions';
+import { imageRoutes } from './images';
+import { authorize, commandSchema, Problem } from './actions';
 import { demoStore } from './demo';
 import { firebaseStore } from './firebase';
 import type { Config } from '../shared';
@@ -43,7 +44,7 @@ app.use((_req, res, next) => {
   res.set('Referrer-Policy', 'no-referrer');
   res.set(
     'Content-Security-Policy',
-    "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; connect-src 'self' https://*.googleapis.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+    "default-src 'self'; img-src 'self' https: data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' https://*.googleapis.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
   );
   next();
 });
@@ -67,6 +68,8 @@ app.use('/api', async (req, res, next) => {
   res.locals.actor = actor;
   next();
 });
+app.use('/api/images', imageRoutes(demo));
+const command = commandSchema(demo);
 app.get('/api/data', async (_req, res) => res.json(await store.snapshot()));
 app.post('/api/change', express.json({ limit: '32kb' }), async (req, res) => {
   const result = command.safeParse(req.body);
@@ -77,7 +80,8 @@ app.post('/api/change', express.json({ limit: '32kb' }), async (req, res) => {
   res.json({ ok: true });
 });
 const fail: ErrorRequestHandler = (err, _req, res, _next) => {
-  if (err instanceof Problem) res.status(err.status).json({ error: err.message });
+  if (err.type === 'entity.too.large') res.status(413).json({ error: 'Tệp hoặc dữ liệu gửi lên quá lớn.' });
+  else if (err instanceof Problem) res.status(err.status).json({ error: err.message });
   else {
     console.error('Admin API', err.code || err.name);
     res

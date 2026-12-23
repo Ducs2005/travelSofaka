@@ -9,28 +9,33 @@ const id = z
   .refine((v) => v !== '.' && v !== '..' && !/^__.*__$/.test(v));
 const text = z.string().trim().min(1).max(160);
 const moderation = { id, hide: z.boolean(), reason: z.string().trim().min(3).max(400) };
-export const command = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('accounts'), ...moderation }),
-  z.object({ kind: z.literal('posts'), ...moderation }),
-  z.object({ kind: z.literal('comments'), postId: id, ...moderation }),
-  z.object({
-    kind: z.literal('destinations'),
-    place: z.object({
-      id,
-      name: text,
-      regionVi: text,
-      title: text,
-      region: text,
-      subtitle: text,
-      duration: text,
-      about: z.string().trim().min(1).max(4000),
-      category: z.enum(['Beaches', 'Mountains', 'Heritage', 'Rivers']),
-      image: z.url({ protocol: /^https$/ }).max(2048),
-      dailyBudget: z.number().int().positive().max(1e10),
-      hidden: z.boolean(),
+const httpsImage = z.url({ protocol: /^https$/ }).max(2048);
+export function commandSchema(demo: boolean) {
+  const image = demo ? httpsImage.or(z.string().regex(/^\/api\/images\/[a-f0-9-]{36}\.jpg$/)) : httpsImage;
+  return z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('accounts'), ...moderation }),
+    z.object({ kind: z.literal('posts'), ...moderation }),
+    z.object({ kind: z.literal('comments'), postId: id, ...moderation }),
+    z.object({
+      kind: z.literal('destinations'),
+      place: z.object({
+        id,
+        name: text,
+        regionVi: text,
+        title: text,
+        region: text,
+        subtitle: text,
+        duration: text,
+        about: z.string().trim().min(1).max(4000),
+        category: z.enum(['Beaches', 'Mountains', 'Heritage', 'Rivers']),
+        image,
+        dailyBudget: z.number().int().positive().max(1e10),
+        hidden: z.boolean(),
+      }),
     }),
-  }),
-]);
+  ]);
+}
+export const command = commandSchema(false);
 
 export class Problem extends Error {
   constructor(

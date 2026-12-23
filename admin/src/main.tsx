@@ -49,14 +49,14 @@ import '@fontsource/be-vietnam-pro/700.css';
 import './style.css';
 
 let auth: Auth | undefined;
-async function api<T>(path: string, cmd?: Command): Promise<T> {
+async function api<T>(path: string, cmd?: Command | File): Promise<T> {
   const headers = new Headers();
   if (auth?.currentUser) headers.set('Authorization', 'Bearer ' + (await auth.currentUser.getIdToken()));
-  if (cmd) headers.set('Content-Type', 'application/json');
+  if (cmd) headers.set('Content-Type', cmd instanceof File ? cmd.type : 'application/json');
   const response = await fetch('/api/' + path, {
     headers,
     method: cmd ? 'POST' : 'GET',
-    body: JSON.stringify(cmd),
+    body: cmd instanceof File ? cmd : JSON.stringify(cmd),
   });
   if (response.status === 401 && auth) await signOut(auth);
   if (!response.ok) throw new Error((await response.json()).error);
@@ -310,7 +310,8 @@ function Admin({ demo }: { demo: boolean }) {
             <Search size={19} />
             <input
               ref={input}
-              placeholder="Tìm kiếm..." aria-label="Tìm kiếm toàn hệ thống"
+              placeholder="Tìm kiếm..."
+              aria-label="Tìm kiếm toàn hệ thống"
               value={search}
               onFocus={() => setShowSearch(true)}
               onChange={(e) => {
@@ -501,6 +502,8 @@ function Admin({ demo }: { demo: boolean }) {
       {selection && (
         <Details
           selection={selection}
+          demo={demo}
+          upload={async (file) => (await api<{ url: string }>('images', file)).url}
           close={() => select(undefined)}
           go={(next, id) => go(next, '', id)}
           save={async (cmd) => {

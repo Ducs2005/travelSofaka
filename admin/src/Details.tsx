@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { ImageField } from './ImageField';
 import { X } from 'lucide-react';
 import { labels } from '../../src/presentation/screens/explore/destinations';
 import type { Command, Destination } from '../shared';
@@ -7,11 +8,15 @@ import { headings, pages, type Kind, type Row } from './model';
 export type Selection = { kind: Kind; row?: Row };
 export function Details({
   selection,
+  demo,
+  upload,
   close,
   save,
   go,
 }: {
   selection: Selection;
+  demo: boolean;
+  upload: (file: File) => Promise<string>;
   close: () => void;
   save: (cmd: Command) => Promise<void>;
   go: (kind: Kind, term: string) => void;
@@ -25,6 +30,10 @@ export function Details({
     ref.current?.showModal();
   }, []);
   const p = row?.place;
+  const [url, setUrl] = useState(p?.image || '');
+  const [file, setFile] = useState<File>();
+  const [uploading, setUploading] = useState(false);
+  const [placeId] = useState(() => p?.id || crypto.randomUUID());
   const cmd = row?.cmd;
   const action = !cmd
     ? ''
@@ -41,7 +50,6 @@ export function Details({
     duration: 'Thời lượng',
     dailyBudget: 'Chi phí mỗi ngày (₫)',
     subtitle: 'Mô tả ngắn',
-    image: 'URL ảnh HTTPS',
   };
   return (
     <dialog
@@ -66,42 +74,54 @@ export function Details({
       <form
         onSubmit={async (e) => {
           e.preventDefault();
+          if (busy) return;
           const values = Object.fromEntries(new FormData(e.currentTarget));
           setBusy(true);
           setError('');
           try {
             if (cmd) await save({ ...cmd, reason: String(values.reason).trim() });
-            else if (kind === 'destinations')
+            else if (kind === 'destinations') {
+              let image = url;
+              if (file) {
+                setUploading(true);
+                image = await upload(file);
+                // Reuse the returned URL if saving the Firestore record needs a retry.
+                setUrl(image);
+                setFile(undefined);
+                setUploading(false);
+              }
               await save({
                 kind,
                 place: {
                   ...values,
-                  id: p?.id || crypto.randomUUID(),
+                  id: placeId,
+                  image,
                   dailyBudget: Number(values.dailyBudget),
                   hidden: values.hidden === 'true',
                 } as Destination,
               });
+            }
           } catch (err) {
             setError((err as Error).message);
           } finally {
+            setUploading(false);
             setBusy(false);
           }
         }}
       >
         {kind === 'destinations' ? (
-          <div className="formgrid">
+          <fieldset disabled={busy} className="formgrid">
             {Object.entries(fields).map(([key, title]) => (
-              <label key={key} className={key === 'image' || key === 'subtitle' ? 'wide' : ''}>
+              <label key={key} className={key === 'subtitle' ? 'wide' : ''}>
                 {title}
                 <input
                   name={key}
                   required
                   defaultValue={String(p?.[key as keyof Destination] ?? '')}
-                  type={key === 'image' ? 'url' : key === 'dailyBudget' ? 'number' : 'text'}
+                  type={key === 'dailyBudget' ? 'number' : 'text'}
                   min="1"
                   max="10000000000"
-                  maxLength={key === 'image' ? 2048 : 160}
-                  pattern={key === 'image' ? 'https://.+' : undefined}
+                  maxLength={160}
                 />
               </label>
             ))}
@@ -124,11 +144,22 @@ export function Details({
                 <option value="true">Ẩn khỏi Khám phá</option>
               </select>
             </label>
+            <ImageField
+              demo={demo}
+              url={url}
+              file={file}
+              disabled={busy}
+              onChange={(value, chosen) => {
+                setUrl(value);
+                setFile(chosen);
+                setError('');
+              }}
+            />
             <label className="wide">
               Giới thiệu
               <textarea name="about" maxLength={4000} rows={4} required defaultValue={p?.about} />
             </label>
-          </div>
+          </fieldset>
         ) : (
           row && (
             <>
@@ -174,7 +205,7 @@ export function Details({
           </button>
           {kind === 'destinations' && (
             <button disabled={busy} className="btn primary">
-              Lưu điểm đến
+              {uploading ? 'Đang tải ảnh…' : busy ? 'Đang lưu…' : 'Lưu điểm đến'}
             </button>
           )}
           {cmd &&

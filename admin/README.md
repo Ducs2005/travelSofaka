@@ -26,6 +26,14 @@ npm start --prefix admin
 
 Máy chủ phục vụ cả API và giao diện trên 127.0.0.1. Nếu triển khai từ xa, dùng reverse proxy HTTPS cùng origin và giới hạn truy cập mạng. Không phát hành thư mục `dist` riêng. Máy chủ kiểm tra ID token, trạng thái thu hồi phiên và UID cho mỗi yêu cầu dữ liệu. Khi thiếu UID hoặc cấu hình app, máy chủ dừng và không tự chuyển sang dữ liệu mẫu.
 
+## Ảnh bìa điểm đến
+
+Trong **Điểm đến**, chọn thêm hoặc chỉnh sửa, kéo thả một ảnh vào mục **Ảnh bìa** hoặc chọn tệp từ thiết bị. Có thể giữ URL HTTPS có sẵn. Bấm **Lưu điểm đến** để tải tệp lên Cloudinary và ghi URL trả về vào Firestore. Khi dùng URL, hệ thống lưu nguyên đường dẫn. Bản mẫu chỉ giữ tối đa 30 ảnh trong RAM.
+
+Máy chủ dùng `EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME` và preset tải ảnh không cần chữ ký `EXPO_PUBLIC_CLOUDINARY_UPLOAD_PRESET` từ `.env` gốc. Có thể đặt `CLOUDINARY_DESTINATION_UPLOAD_PRESET` riêng trong `admin/.env`. Cho phép JPEG trong preset. Ảnh sẽ có URL công khai.
+
+Giới hạn mỗi tệp là 10 MB, 50 megapixel, định dạng JPG, PNG hoặc WebP tĩnh. Máy chủ tự xoay, bỏ siêu dữ liệu, đổi thành JPEG nền trắng với cạnh dài tối đa 1920 px. Nếu lưu Firestore lỗi sau khi tải ảnh, giữ cửa sổ mở và bấm lưu lại để dùng lại URL. Thay ảnh không tự xóa tệp cũ trên Cloudinary.
+
 ## Vận hành
 
 - Tổng quan so sánh số bản ghi được tạo trong 7, 14 hoặc 30 ngày lịch (gồm hôm nay) với kỳ liền trước theo múi giờ trình duyệt. Bản ghi đã ẩn vẫn được tính. Xếp hạng đếm số chuyến mới theo điểm đến. CSV tổng quan gồm số liệu từng ngày. CSV tại danh sách gồm toàn bộ kết quả đang lọc, kể cả các trang khác. Bảo quản tệp có dữ liệu cá nhân.
