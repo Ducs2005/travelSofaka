@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Alert, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Card } from '@/presentation/components/common';
+import { HeartIcon, StarIcon } from '@/presentation/components/common/MonochromeIcons';
 import { useAppNavigation } from '@/presentation/navigation/NavigationContext';
 import { usePlaceStore } from '@/presentation/stores/placeStore';
 import { resolvePlace, type Place } from './destinations';
@@ -28,7 +29,11 @@ export function SavePlace({ place }: { place: Place }) {
         try { await toggle(place); }
         catch { Alert.alert('Không thể thay đổi danh sách đã lưu. Vui lòng thử lại.'); }
       }}>
-      <Text style={[s.icon, saved && s.saved]}>{busy ? '…' : saved ? '♥' : '♡'}</Text>
+      {busy ? (
+        <Text style={s.icon}>…</Text>
+      ) : (
+        <HeartIcon size={20} filled={saved} color={saved ? '#EF4444' : '#475569'} />
+      )}
     </TouchableOpacity>
   );
 }
@@ -53,7 +58,12 @@ export function PlaceCard({ item }: { item: Place }) {
             <Text style={s.sub}>{place.subtitle}</Text>
             <Text style={s.action}>~ {place.dailyBudget.toLocaleString('vi-VN')} ₫/ngày · {place.duration}</Text>
           </>}
-          {stars ? <Text style={s.sub}>Bạn đã đánh giá {stars}/5 ★</Text> : null}
+          {stars ? (
+            <View style={s.ratingRow}>
+              <Text style={s.sub}>Bạn đã đánh giá {stars}/5</Text>
+              <StarIcon size={13} filled color="#0F766E" />
+            </View>
+          ) : null}
           {!('dailyBudget' in place) && <Text style={s.action}>Xem địa điểm →</Text>}
         </View>
       </TouchableOpacity>
@@ -69,8 +79,9 @@ const s = StyleSheet.create({
   cover: { height: 166, backgroundColor: '#115E59', justifyContent: 'flex-end' },
   caption: { paddingVertical: 10, paddingHorizontal: 16, backgroundColor: 'rgba(9, 32, 43, 0.62)' },
   kicker: { fontSize: 11, color: '#CCFBF1', textTransform: 'uppercase', letterSpacing: 1, fontWeight: '700' },
-  title: { fontSize: 21, color: '#fff', fontWeight: '800' },
-  info: { padding: 14, gap: 5 },
+  title: { fontSize: 18, color: '#fff', fontWeight: '800' },
+  info: { padding: 14, gap: 6 },
+  ratingRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   sub: { fontSize: 13, color: '#475569' },
   action: { fontSize: 13, fontWeight: '700', color: '#0F766E' },
   corner: { position: 'absolute', top: 12, right: 12 },

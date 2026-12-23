@@ -24,7 +24,16 @@ import {
   Platform,
 } from 'react-native';
 import { palette, typography, radii, spacing } from '@/core/theme';
-import { Card, Badge, Button, AvatarCircle, DestinationAutocomplete } from '@/presentation/components/common';
+import { Card, Button, AvatarCircle, DestinationAutocomplete } from '@/presentation/components/common';
+import {
+  PinIcon,
+  EditIcon,
+  CameraIcon,
+  HeartIcon,
+  BookmarkIcon,
+  MapIcon,
+  LogOutIcon,
+} from '@/presentation/components/common/MonochromeIcons';
 import { useAuthStore } from '@/presentation/stores/authStore';
 import { useSocialStore } from '@/presentation/stores/socialStore';
 import { useAppNavigation } from '@/presentation/navigation/NavigationContext';
@@ -236,12 +245,16 @@ export const ProfileScreen: React.FC = () => {
                 {user.email}
               </Text>
               {user.location ? (
-                <Badge label={`📍 ${user.location}`} variant="teal" style={{ marginTop: 4 }} />
+                <View style={styles.locationChip}>
+                  <PinIcon size={12} color={palette.teal[700]} />
+                  <Text style={styles.locationChipText} numberOfLines={1}>{user.location}</Text>
+                </View>
               ) : null}
             </View>
             {/* Edit button */}
             <TouchableOpacity style={styles.editBtn} onPress={() => setEditingUid(user.uid)}>
-              <Text style={styles.editBtnText}>✏️ Sửa</Text>
+              <EditIcon size={13} color={palette.slate[600]} />
+              <Text style={styles.editBtnText}>Sửa</Text>
             </TouchableOpacity>
           </View>
 
@@ -298,7 +311,9 @@ export const ProfileScreen: React.FC = () => {
           <>
             {myPosts.length === 0 ? (
               <Card style={styles.emptyCard}>
-                <Text style={styles.emptyIcon}>📸</Text>
+                <View style={styles.emptyIconWrap}>
+                  <CameraIcon size={30} color={palette.slate[400]} />
+                </View>
                 <Text style={styles.emptyTitle}>Chưa có bài đăng nào</Text>
                 <Text style={styles.emptyDesc}>
                   Chia sẻ những khoảnh khắc du lịch của bạn!
@@ -318,7 +333,8 @@ export const ProfileScreen: React.FC = () => {
                     {post.imageUrl ? <Image source={{ uri: post.imageUrl }} style={styles.gridImage} /> :
                       <Text numberOfLines={4} style={{ padding: 10 }}>{post.caption}</Text>}
                     <View style={styles.gridOverlay}>
-                      <Text style={styles.gridLikes}>❤️ {post.likesCount}</Text>
+                      <HeartIcon size={13} filled color="#EF4444" />
+                      <Text style={styles.gridLikes}>{post.likesCount}</Text>
                     </View>
                   </TouchableOpacity>
                 ))}
@@ -337,7 +353,9 @@ export const ProfileScreen: React.FC = () => {
         </>}
         {activeSubTab === 'saved' && !loading && !error && !saved.length && !notes.length && (
           <Card style={styles.emptyCard}>
-            <Text style={styles.emptyIcon}>🔖</Text>
+            <View style={styles.emptyIconWrap}>
+              <BookmarkIcon size={30} color={palette.slate[400]} />
+            </View>
             <Text style={styles.emptyTitle}>Chưa có địa điểm nào được lưu</Text>
             <Text style={styles.emptyDesc}>
               Khám phá và lưu các địa điểm yêu thích để xem lại sau.
@@ -368,7 +386,9 @@ export const ProfileScreen: React.FC = () => {
         ))}
         {activeSubTab === 'history' && !history.length && (
           <Card style={styles.emptyCard}>
-            <Text style={styles.emptyIcon}>🗺️</Text>
+            <View style={styles.emptyIconWrap}>
+              <MapIcon size={30} color={palette.slate[400]} />
+            </View>
             <Text style={styles.emptyTitle}>Chưa có lịch sử chuyến đi</Text>
             <Text style={styles.emptyDesc}>
               Các chuyến đi đã hoàn thành sẽ hiển thị ở đây.
@@ -392,7 +412,10 @@ export const ProfileScreen: React.FC = () => {
           {signingOut ? (
             <ActivityIndicator color={palette.coral[800]} size="small" />
           ) : (
-            <Text style={styles.signOutText}>🚪 Đăng xuất</Text>
+            <View style={styles.signOutRow}>
+              <LogOutIcon size={16} color={palette.coral[800]} />
+              <Text style={styles.signOutText}>Đăng xuất</Text>
+            </View>
           )}
         </TouchableOpacity>
       </View>
@@ -495,10 +518,31 @@ const styles = StyleSheet.create({
     marginTop: spacing.base,
     fontStyle: 'italic',
   },
+  locationChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 4,
+    backgroundColor: palette.teal[50],
+    borderWidth: 1,
+    borderColor: palette.teal[200],
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radii.full,
+    marginTop: 5,
+  },
+  locationChipText: {
+    fontSize: typography.fontSizes.xs,
+    fontWeight: typography.fontWeights.bold,
+    color: palette.teal[700],
+  },
   editBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     paddingHorizontal: spacing.sm,
-    paddingVertical: 4,
-    borderRadius: radii.sm,
+    paddingVertical: 6,
+    borderRadius: radii.md,
     borderWidth: 1,
     borderColor: palette.slate[200],
     backgroundColor: palette.slate[50],
@@ -568,9 +612,12 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: 'rgba(0,0,0,0.35)',
+    backgroundColor: 'rgba(0,0,0,0.4)',
     paddingHorizontal: spacing.sm,
     paddingVertical: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
   gridLikes: {
     color: palette.common.white,
@@ -583,7 +630,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: spacing['2xl'],
   },
-  emptyIcon: { fontSize: 36, marginBottom: spacing.sm },
+  emptyIconWrap: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: palette.slate[100],
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: spacing.sm,
+  },
   emptyTitle: {
     fontSize: typography.fontSizes.sm,
     fontWeight: typography.fontWeights.bold,
@@ -598,18 +653,25 @@ const styles = StyleSheet.create({
   },
   // Sign out
   signOutBtn: {
+    minHeight: 46,
+    justifyContent: 'center',
     alignItems: 'center',
     paddingVertical: spacing.md,
-    borderRadius: radii.md,
+    borderRadius: radii.lg,
     borderWidth: 1,
     borderColor: palette.coral[200],
     backgroundColor: palette.coral[50],
     marginTop: spacing.xs,
   },
+  signOutRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
   signOutText: {
     color: palette.coral[800],
     fontWeight: typography.fontWeights.bold,
-    fontSize: typography.fontSizes.sm,
+    fontSize: typography.fontSizes.base,
   },
   // Modal
   modalOverlay: {

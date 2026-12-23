@@ -9,4 +9,6 @@ export * from './AvatarCircle';
 export * from './TripMembersModal';
 export * from './DatePickerField';
 export * from './DestinationAutocomplete';
+export * from './AppLogo';
+export * from './PageTransitionLoader';
 

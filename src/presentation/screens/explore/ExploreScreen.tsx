@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { palette, typography, radii, spacing } from '@/core/theme';
 import { Card, Input } from '@/presentation/components/common';
+import { HeartIcon } from '@/presentation/components/common/MonochromeIcons';
 import { defaultFilters, usePlaceStore } from '@/presentation/stores/placeStore';
 import { categories, labels, exploreResults } from './destinations';
 import { LibraryStatus, PlaceCard } from './PlaceCard';
@@ -36,8 +37,13 @@ export const ExploreScreen: React.FC = () => {
         <View style={styles.categoryRow}>
           <TouchableOpacity onPress={() => filter({ savedOnly: !savedOnly })}
             accessibilityState={{ selected: savedOnly }}
-            style={[styles.categoryPill, savedOnly && styles.categoryPillActive]}>
-            <Text style={[styles.categoryText, savedOnly && styles.categoryTextActive]}>♥ Đã lưu ({saved.length})</Text>
+            style={[styles.categoryPill, styles.categoryPillRow, savedOnly && styles.categoryPillActive]}>
+            <HeartIcon
+              size={13}
+              filled={savedOnly}
+              color={savedOnly ? '#EF4444' : palette.slate[600]}
+            />
+            <Text style={[styles.categoryText, savedOnly && styles.categoryTextActive]}>Đã lưu ({saved.length})</Text>
           </TouchableOpacity>
           <TouchableOpacity onPress={() => filter({ cheapest: !cheapest })}
             accessibilityState={{ selected: cheapest }}
@@ -98,9 +104,14 @@ const styles = StyleSheet.create({
   },
   categoryPill: {
     paddingVertical: 10,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     borderRadius: radii.full,
     backgroundColor: palette.slate[100],
+  },
+  categoryPillRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
   },
   categoryPillActive: {
     backgroundColor: palette.teal[700],

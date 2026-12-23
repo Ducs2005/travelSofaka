@@ -17,7 +17,9 @@ import {
   PinIcon,
   HeartIcon,
   CommentIcon,
+  RefreshIcon,
 } from '@/presentation/components/common/MonochromeIcons';
+import { AppLogo } from '@/presentation/components/common/AppLogo';
 import { AvatarCircle } from '@/presentation/components/common/AvatarCircle';
 import { CommentSheet } from '@/presentation/components/social/CommentSheet';
 import { useAuthStore } from '@/presentation/stores/authStore';
@@ -127,9 +129,7 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
         {/* TOP BRAND BAR WITH SAFE NOTCH INSET */}
         <View style={[styles.topBrandBar, { paddingTop: 12 }]}>
           <View style={styles.brandTitleRow}>
-            <View style={styles.logoBadge}>
-              <Text style={styles.logoBadgeText}>T</Text>
-            </View>
+            <AppLogo size={34} />
             <Text style={styles.brandTitleText}>TravelSofaka</Text>
           </View>
 
@@ -157,7 +157,12 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
                   ? `${pendingCount} mục chờ đồng bộ`
                   : `Ngoại tuyến • ${pendingCount} mục đang chờ`}
               </Text>
-              {isOnline && <Text style={styles.syncAction}>{isSyncing ? 'Đang gửi…' : 'Đồng bộ ↻'}</Text>}
+              {isOnline && (
+                <View style={styles.syncActionRow}>
+                  <RefreshIcon size={13} color={palette.teal[700]} />
+                  <Text style={styles.syncAction}>{isSyncing ? 'Đang gửi…' : 'Đồng bộ'}</Text>
+                </View>
+              )}
             </TouchableOpacity>
           )}
 
@@ -259,8 +264,9 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
                         onPress={() => void toggleLike(post.id)}
                       >
                         <HeartIcon
-                          size={14}
-                          color={isLiked ? palette.coral[800] : palette.slate[400]}
+                          size={16}
+                          filled={isLiked}
+                          color={isLiked ? '#EF4444' : palette.slate[500]}
                         />
                         <Text style={[styles.statText, isLiked && styles.statTextLiked]}>
                           {post.likesCount} lượt thích
@@ -351,13 +357,14 @@ const styles = StyleSheet.create({
   createPostBtn: {
     backgroundColor: palette.coral[800],
     paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 20,
+    minHeight: 38,
+    justifyContent: 'center',
+    borderRadius: radii.full,
     ...shadows.sm,
   },
   createPostBtnText: {
     color: palette.common.white,
-    fontSize: 12,
+    fontSize: typography.fontSizes.sm,
     fontWeight: '700',
   },
   contentPadding: {
@@ -387,6 +394,11 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     color: '#92400E',
+  },
+  syncActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
   syncAction: {
     fontSize: 12,
@@ -492,7 +504,7 @@ const styles = StyleSheet.create({
     backgroundColor: palette.slate[100],
   },
   authorName: {
-    fontSize: 13,
+    fontSize: typography.fontSizes.base,
     fontWeight: '700',
     color: palette.slate[900],
   },
@@ -536,9 +548,9 @@ const styles = StyleSheet.create({
     resizeMode: 'cover',
   },
   captionText: {
-    fontSize: 12,
+    fontSize: typography.fontSizes.base,
     color: palette.slate[700],
-    lineHeight: 18,
+    lineHeight: 20,
   },
   engagementRow: {
     flexWrap: 'wrap',

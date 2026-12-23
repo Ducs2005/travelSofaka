@@ -1,5 +1,6 @@
 import { palette } from '@/core/theme';
 import { displayDate } from '@/core/utils/display';
+import { CheckIcon } from '@/presentation/components/common/MonochromeIcons';
 import React, { useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
 import { tripDate, tripStatus } from '@/domain/usecases/trip/tripDates';
@@ -46,7 +47,10 @@ export function TripPicker({ createTrip }: { createTrip: () => void }) {
             <TouchableOpacity key={trip.id} disabled={isLoading || selected}
               accessibilityState={{ selected }} style={[s.trip, selected && s.selected]}
               onPress={() => void selectTrip(trip.id)}>
-              <Text style={s.teal}>{selected ? '✓ ' : ''}{tripStatus(trip)}</Text>
+              <View style={s.statusRow}>
+                {selected ? <CheckIcon size={13} color={palette.teal[700]} /> : null}
+                <Text style={s.teal}>{tripStatus(trip)}</Text>
+              </View>
               <Text style={s.label} numberOfLines={2}>{trip.title}</Text>
               <Text style={s.muted}>{displayDate(trip.startDate)} · {money(trip.spentTotal)}</Text>
             </TouchableOpacity>
@@ -98,6 +102,7 @@ const s = StyleSheet.create({
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   rail: { gap: 8 },
   trip: { padding: 12, borderRadius: 14, borderWidth: 1, borderColor: palette.slate[200], maxWidth: 230, gap: 4 },
+  statusRow: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   selected: { backgroundColor: palette.teal[50], borderColor: palette.teal[700] },
   action: { paddingHorizontal: 12, paddingVertical: 10, backgroundColor: palette.slate[100], borderRadius: 18 },
   active: { backgroundColor: palette.teal[700] },

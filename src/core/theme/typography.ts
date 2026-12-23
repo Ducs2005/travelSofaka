@@ -34,11 +34,11 @@ export const typography = {
     xs: 12,
     sm: 13,
     base: 14,
-    md: 16,
+    md: 15,
     lg: 18,
     xl: 20,
     '2xl': 24,
-    '3xl': 30,
+    '3xl': 28,
   },
   lineHeights: {
     '2xs': 16,

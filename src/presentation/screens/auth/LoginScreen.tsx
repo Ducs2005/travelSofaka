@@ -2,7 +2,7 @@ import { displayError } from '@/core/utils/display';
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, Image, ActivityIndicator, Platform, TouchableOpacity, TurboModuleRegistry } from 'react-native';
 import { palette, typography, radii, spacing } from '@/core/theme';
-import { Button, Card, Input, Badge } from '@/presentation/components/common';
+import { Button, Card, Input, Badge, AppLogo } from '@/presentation/components/common';
 import { useAppNavigation } from '@/presentation/navigation/NavigationContext';
 import { useAuthStore } from '@/presentation/stores/authStore';
 import { AuthRepositoryImpl } from '@/data/repositories/AuthRepositoryImpl';
@@ -141,9 +141,14 @@ export const LoginScreen: React.FC = () => {
           style={styles.heroImage}
         />
         <View style={styles.heroOverlay}>
-          <Badge label="DU LỊCH SINH VIÊN" variant="coral" style={{ marginBottom: 6 }} />
-          <Text style={styles.heroTitle}>TravelSofaka</Text>
-          <Text style={styles.heroSubtitle}>Cùng lên lịch, chia tiền và khám phá điểm đến mới.</Text>
+          <Badge label="DU LỊCH SINH VIÊN" variant="coral" style={{ marginBottom: 8 }} />
+          <View style={styles.heroBrandRow}>
+            <AppLogo size={42} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.heroTitle}>TravelSofaka</Text>
+              <Text style={styles.heroSubtitle}>Cùng lên lịch, chia tiền và khám phá điểm đến mới.</Text>
+            </View>
+          </View>
         </View>
       </View>
 
@@ -284,7 +289,12 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     padding: spacing.xl,
-    backgroundColor: 'rgba(19, 78, 74, 0.75)',
+    backgroundColor: 'rgba(19, 78, 74, 0.78)',
+  },
+  heroBrandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
   },
   heroTitle: {
     fontSize: typography.fontSizes['2xl'],

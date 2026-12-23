@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Alert, Text, TextInput, TouchableOpacity, View, StyleSheet } from 'react-native';
 import { Button, Card } from '@/presentation/components/common';
+import { StarIcon } from '@/presentation/components/common/MonochromeIcons';
 import { usePlaceStore } from '@/presentation/stores/placeStore';
 import type { Place } from './destinations';
 
@@ -24,8 +25,9 @@ export function PlaceReview({ place }: { place: Place }) {
       <View style={s.row}>
         {[1, 2, 3, 4, 5].map(n => (
           <TouchableOpacity key={n} disabled={busy} onPress={() => setDraft({ stars: n, note })}
+            style={s.starBtn}
             accessibilityRole="button" accessibilityLabel={n + ' sao'} accessibilityState={{ selected: stars === n }}>
-            <Text style={[s.star, n <= stars && s.gold]}>★</Text>
+            <StarIcon size={24} filled={n <= stars} color={n <= stars ? '#0F766E' : '#94A3B8'} />
           </TouchableOpacity>
         ))}
       </View>
@@ -53,8 +55,7 @@ const s = StyleSheet.create({
   heading: { fontSize: 16, fontWeight: '700', color: '#0F172A' },
   hint: { fontSize: 12, color: '#475569' },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  star: { fontSize: 29, padding: 5, color: '#CBD5E1' },
-  gold: { color: '#D97706' },
-  input: { borderRadius: 10, padding: 12, backgroundColor: '#F1F5F9', minHeight: 72, textAlignVertical: 'top', color: '#0F172A' },
+  starBtn: { padding: 5 },
+  input: { borderRadius: 10, padding: 12, backgroundColor: '#F1F5F9', minHeight: 72, textAlignVertical: 'top', color: '#0F172A', fontSize: 14 },
   remove: { color: '#B91C1C', paddingVertical: 8 },
 });

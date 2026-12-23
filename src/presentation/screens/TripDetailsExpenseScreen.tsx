@@ -24,6 +24,8 @@ import {
   MotorbikeIcon,
   TicketIcon,
   ShareIcon,
+  CheckCircleIcon,
+  CircleOutlineIcon,
 } from '@/presentation/components/common/MonochromeIcons';
 import { useExpenseStore } from '@/presentation/stores/expenseStore';
 
@@ -287,10 +289,17 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
                 onPress={() => void updateActivity({ ...a, isCompleted: !a.isCompleted }).catch(() => undefined)}
                 style={styles.scheduleSection}
               >
-                <Text style={styles.dayHeaderTeal}>
-                  {a.isCompleted ? '✓ ' : '○ '}Ngày {a.dayIndex} · {displayTime(a.time)}
-                  {typeof a.estimatedCost === 'number' && a.estimatedCost > 0 ? ` · ${money(a.estimatedCost)}` : ''}
-                </Text>
+                <View style={styles.scheduleHeaderRow}>
+                  {a.isCompleted ? (
+                    <CheckCircleIcon size={15} color={palette.teal[700]} />
+                  ) : (
+                    <CircleOutlineIcon size={15} color={palette.slate[400]} />
+                  )}
+                  <Text style={styles.dayHeaderTeal}>
+                    Ngày {a.dayIndex} · {displayTime(a.time)}
+                    {typeof a.estimatedCost === 'number' && a.estimatedCost > 0 ? ` · ${money(a.estimatedCost)}` : ''}
+                  </Text>
+                </View>
                 <Text style={[styles.activityDesc, a.isCompleted && styles.activityCompleted]}>
                   {a.title}
                 </Text>
@@ -432,15 +441,17 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   coralScanBtn: {
-    backgroundColor: palette.coral[800], // Exact Coral
+    backgroundColor: palette.coral[800],
+    minHeight: 42,
+    justifyContent: 'center',
     paddingHorizontal: 16,
-    paddingVertical: 9,
+    paddingVertical: 10,
     borderRadius: 14,
     ...shadows.sm,
   },
   coralScanBtnText: {
     color: palette.common.white,
-    fontSize: 12,
+    fontSize: typography.fontSizes.sm,
     fontWeight: '800',
   },
   progressBarTrack: {
@@ -473,25 +484,30 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   expenseNameText: {
-    fontSize: 12.5,
+    fontSize: typography.fontSizes.base,
     fontWeight: '700',
     color: palette.slate[800],
   },
   expenseAmountText: {
-    fontSize: 12.5,
+    fontSize: typography.fontSizes.base,
     fontWeight: '800',
     color: palette.slate[900],
   },
   ocrAmountHighlight: {
-    color: palette.teal[700], // Teal highlight like screenshot
+    color: palette.teal[700],
   },
   dailyScheduleTitle: {
-    fontSize: 14.5,
+    fontSize: typography.fontSizes.md,
     fontWeight: '800',
     color: palette.slate[900],
   },
   scheduleSection: {
-    gap: 3,
+    gap: 4,
+  },
+  scheduleHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   dayHeaderTeal: {
     fontSize: 12,
@@ -506,7 +522,7 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   activityDesc: {
-    fontSize: 12,
+    fontSize: typography.fontSizes.base,
     color: palette.slate[700],
     fontWeight: '500',
   },

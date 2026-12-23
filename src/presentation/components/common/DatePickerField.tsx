@@ -12,6 +12,7 @@ import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/dat
 import { palette, radii, spacing, typography } from '@/core/theme';
 import { displayDate } from '@/core/utils/display';
 import { tripDate } from '@/domain/usecases/trip/tripDates';
+import { CalendarIcon } from './MonochromeIcons';
 
 export interface DatePickerFieldProps {
   label?: string;
@@ -144,7 +145,7 @@ export const DatePickerField: React.FC<DatePickerFieldProps> = ({
         >
           {value.trim() ? displayDate(value) : placeholder}
         </Text>
-        <Text style={styles.calendarIcon}>📅</Text>
+        <CalendarIcon size={16} color={palette.slate[500]} />
       </TouchableOpacity>
 
       {showPicker && Platform.OS === 'android' ? (

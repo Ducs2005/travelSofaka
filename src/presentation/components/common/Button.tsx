@@ -46,17 +46,17 @@ export const Button: React.FC<ButtonProps> = ({
       width: fullWidth ? '100%' : 'auto',
     };
 
-    // Size
+    // Size — đồng bộ chiều cao & padding toàn hệ thống
     switch (size) {
       case 'sm':
-        Object.assign(base, { paddingVertical: 8, paddingHorizontal: 12 });
+        Object.assign(base, { minHeight: 38, paddingVertical: 8, paddingHorizontal: 14 });
         break;
       case 'lg':
-        Object.assign(base, { paddingVertical: 14, paddingHorizontal: 20 });
+        Object.assign(base, { minHeight: 50, paddingVertical: 14, paddingHorizontal: 20 });
         break;
       case 'md':
       default:
-        Object.assign(base, { paddingVertical: 12, paddingHorizontal: 16 });
+        Object.assign(base, { minHeight: 46, paddingVertical: 12, paddingHorizontal: 16 });
         break;
     }
 
@@ -97,7 +97,12 @@ export const Button: React.FC<ButtonProps> = ({
       textAlign: 'center',
       flexShrink: 1,
       fontWeight: typography.fontWeights.bold,
-      fontSize: size === 'sm' ? typography.fontSizes.sm : typography.fontSizes.base,
+      fontSize:
+        size === 'sm'
+          ? typography.fontSizes.sm
+          : size === 'lg'
+          ? typography.fontSizes.md
+          : typography.fontSizes.base,
     };
 
     switch (variant) {
@@ -124,7 +129,7 @@ export const Button: React.FC<ButtonProps> = ({
       accessibilityLabel={title}
       activeOpacity={0.8}
       disabled={disabled || isLoading}
-      style={[{ minHeight: 46 }, getContainerStyle(), style]}
+      style={[getContainerStyle(), style]}
       {...props}
     >
       {isLoading ? (

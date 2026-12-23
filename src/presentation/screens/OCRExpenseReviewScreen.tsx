@@ -19,6 +19,7 @@ import {
   Platform,
 } from 'react-native';
 import { palette, typography, radii, spacing, shadows } from '@/core/theme';
+import { CheckIcon } from '@/presentation/components/common/MonochromeIcons';
 import { useExpenseStore } from '@/presentation/stores/expenseStore';
 import { OCRScanResult } from '@/domain/repositories/expense_repository';
 import { ExpenseCategory } from '@/domain/entities/expense';
@@ -127,7 +128,7 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
       }, editId);
 
       Alert.alert(
-        'Đã lưu thành công! 🎉',
+        'Đã lưu thành công',
         `Khoản chi "${merchantName}" (${numericAmount.toLocaleString('vi-VN')} ₫) đã được ghi nhận vào chuyến đi. Chia cho ${selectedFriends.length} người.`,
         [
           {
@@ -262,18 +263,21 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
                       ]}
                       activeOpacity={0.7}
                     >
-                      <Text
-                        style={[
-                          styles.splitChipText,
-                          isChecked
-                            ? styles.splitChipTextActive
-                            : styles.splitChipTextInactive,
-                        ]}
-                      >
-                        {isChecked ? '✓ ' : '+ '}
-                        {friend === user?.uid ? 'Bạn' : memberLabels[friend] || friend}
-                        {isChecked && numericAmount > 0 ? ' · ' + money(shares[friend]) : ''}
-                      </Text>
+                      <View style={styles.splitChipInner}>
+                        {isChecked ? <CheckIcon size={12} color={palette.teal[700]} /> : null}
+                        <Text
+                          style={[
+                            styles.splitChipText,
+                            isChecked
+                              ? styles.splitChipTextActive
+                              : styles.splitChipTextInactive,
+                          ]}
+                        >
+                          {isChecked ? '' : '+ '}
+                          {friend === user?.uid ? 'Bạn' : memberLabels[friend] || friend}
+                          {isChecked && numericAmount > 0 ? ' · ' + money(shares[friend]) : ''}
+                        </Text>
+                      </View>
                     </TouchableOpacity>
                   );
                 })}
@@ -396,8 +400,8 @@ const styles = StyleSheet.create({
     borderColor: palette.slate[200],
     borderRadius: 14,
     paddingHorizontal: 14,
-    paddingVertical: 11,
-    fontSize: 13,
+    minHeight: 46,
+    fontSize: typography.fontSizes.base,
     fontWeight: '700',
     color: palette.slate[900],
   },
@@ -422,8 +426,8 @@ const styles = StyleSheet.create({
     borderColor: palette.slate[200],
     borderRadius: 14,
     paddingHorizontal: 14,
-    paddingVertical: 11,
-    fontSize: 12.5,
+    minHeight: 44,
+    fontSize: typography.fontSizes.base,
     fontWeight: '600',
     color: palette.slate[800],
   },
@@ -440,8 +444,13 @@ const styles = StyleSheet.create({
   splitChip: {
     maxWidth: '100%',
     paddingHorizontal: 14,
-    paddingVertical: 7,
+    paddingVertical: 8,
     borderRadius: 20,
+  },
+  splitChipInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
   splitChipActive: {
     backgroundColor: palette.teal[100], // Teal 100
@@ -488,8 +497,9 @@ const styles = StyleSheet.create({
     lineHeight: 16,
   },
   saveTealButton: {
-    backgroundColor: palette.teal[700], // Exact teal button from design
-    paddingVertical: 14,
+    backgroundColor: palette.teal[700],
+    minHeight: 48,
+    paddingVertical: 13,
     borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',

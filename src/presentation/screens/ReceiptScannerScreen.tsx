@@ -16,6 +16,8 @@ import {
   CameraIcon,
   ImageIcon,
   LightbulbIcon,
+  CloseIcon,
+  RefreshIcon,
 } from '@/presentation/components/common/MonochromeIcons';
 import { useExpenseStore } from '@/presentation/stores/expenseStore';
 import { OCRScanOptions, OCRScanResult } from '@/domain/repositories/expense_repository';
@@ -278,7 +280,7 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
           onPress={onClose}
           activeOpacity={0.7}
         >
-          <Text style={styles.circleCloseText}>✕</Text>
+          <CloseIcon size={15} color={palette.common.white} />
         </TouchableOpacity>
 
         <View style={styles.ocrBadge}>
@@ -314,7 +316,8 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
                 onPress={handleResetToLiveCamera}
                 disabled={isBusy}
               >
-                <Text style={styles.retakePhotoText}>↺ Chụp lại</Text>
+                <RefreshIcon size={13} color={palette.teal[400]} />
+                <Text style={styles.retakePhotoText}>Chụp lại</Text>
               </TouchableOpacity>
             </View>
           ) : showLiveCamera ? (
@@ -654,9 +657,12 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 14,
     alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
     backgroundColor: 'rgba(15, 23, 42, 0.88)',
     paddingHorizontal: 16,
-    paddingVertical: 7,
+    paddingVertical: 8,
     borderRadius: 20,
     borderWidth: 1,
     borderColor: palette.teal[400],
@@ -734,8 +740,9 @@ const styles = StyleSheet.create({
   },
   coralScanButton: {
     backgroundColor: palette.coral[800],
-    paddingVertical: 14,
-    borderRadius: 20,
+    minHeight: 48,
+    paddingVertical: 13,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
     ...shadows.md,

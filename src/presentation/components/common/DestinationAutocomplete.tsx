@@ -13,6 +13,7 @@ import {
   MapPlaceSuggestion,
   searchMapPlaces,
 } from '@/data/datasources/remote/map/placeSearch';
+import { PinIcon, CloseIcon } from './MonochromeIcons';
 
 export interface DestinationAutocompleteProps {
   label?: string;
@@ -172,9 +173,12 @@ export const DestinationAutocomplete: React.FC<DestinationAutocompleteProps> = (
               onPress={() => addDestination(item.name)}
             >
               <View style={styles.dropdownTextCol}>
-                <Text style={styles.dropdownName} numberOfLines={1}>
-                  📍 {item.name}
-                </Text>
+                <View style={styles.dropdownNameRow}>
+                  <PinIcon size={14} color={palette.teal[700]} />
+                  <Text style={styles.dropdownName} numberOfLines={1}>
+                    {item.name}
+                  </Text>
+                </View>
                 {item.subtitle ? (
                   <Text style={styles.dropdownSub} numberOfLines={1}>
                     {item.subtitle}
@@ -194,13 +198,14 @@ export const DestinationAutocomplete: React.FC<DestinationAutocompleteProps> = (
         <View style={styles.chipsRow}>
           {values.map((item) => (
             <View key={item} style={styles.chip}>
-              <Text style={styles.chipText}>📍 {item}</Text>
+              <PinIcon size={12} color={palette.teal[700]} />
+              <Text style={styles.chipText}>{item}</Text>
               <TouchableOpacity
                 accessibilityLabel={`Xóa điểm đến ${item}`}
                 onPress={() => removeDestination(item)}
                 hitSlop={6}
               >
-                <Text style={styles.chipRemove}>✕</Text>
+                <CloseIcon size={12} color={palette.teal[700]} />
               </TouchableOpacity>
             </View>
           ))}
@@ -277,7 +282,13 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 2,
   },
+  dropdownNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
   dropdownName: {
+    flex: 1,
     fontSize: typography.fontSizes.sm,
     fontWeight: typography.fontWeights.bold,
     color: palette.slate[900],
