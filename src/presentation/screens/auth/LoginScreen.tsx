@@ -48,7 +48,9 @@ export const LoginScreen: React.FC = () => {
   const [resetSent, setResetSent] = useState(false);
 
   const isExpoGoMissingGoogle =
-    Platform.OS !== 'web' && !TurboModuleRegistry.get('RNGoogleSignin');
+    Platform.OS !== 'web' &&
+    typeof TurboModuleRegistry?.get === 'function' &&
+    !TurboModuleRegistry.get('RNGoogleSignin');
 
   const toggleReset = () => {
     if (useAuthStore.getState().isLoading) return;
