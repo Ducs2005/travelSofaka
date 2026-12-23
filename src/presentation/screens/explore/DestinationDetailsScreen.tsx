@@ -1,23 +1,41 @@
 import React from 'react';
-import { View, Text, StyleSheet, Image, TouchableOpacity, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, Image, TouchableOpacity, ScrollView, Alert } from 'react-native';
 import { palette, typography, radii, spacing, shadows } from '@/core/theme';
 import { Badge, Button, Card } from '@/presentation/components/common';
 import { useAppNavigation } from '@/presentation/navigation/NavigationContext';
+import { useTripStore } from '@/presentation/stores/tripStore';
+import { destinations, normalizeSearch } from './destinations';
 
 export const DestinationDetailsScreen: React.FC = () => {
   const { params, goBack, navigate } = useAppNavigation();
+  const { activeTrip, updateTrip, saveActiveTrip } = useTripStore();
 
-  const title = params.title || 'Da Nang Coastal City';
-  const subtitle = params.subtitle || '📍 My Khe Beach & Son Tra Peninsula';
-  const region = params.region || 'Central Vietnam';
-  const price = params.price || '850k VND/day';
-  const rating = params.rating || '★ 4.9 (420)';
-  const duration = params.duration || '3–4 Days';
-  const about =
-    params.about ||
-    'Famous for My Khe white-sand beach, vibrant night markets, Dragon Bridge fire show, and budget-friendly student seafood spots.';
-  const image =
-    params.image || 'https://images.unsplash.com/photo-1559592413-7cec4d0cae2b?w=800';
+  const place = destinations.find(item => item.id === params.id)
+    ?? destinations.find(item => normalizeSearch(item.title) === normalizeSearch(params.title ?? ''));
+  const title = place?.title ?? params.title;
+  const image = place?.image ?? params.image;
+
+  const handleAddToTrip = async () => {
+    if (!activeTrip) {
+      Alert.alert('Chưa có chuyến đi', 'Hãy tạo hoặc mở một chuyến đi trước.');
+      return;
+    }
+
+    const alreadyAdded = activeTrip.destinations.some(
+      (destination) => normalizeSearch(destination) === normalizeSearch(title),
+    );
+    if (!alreadyAdded) {
+      updateTrip({ destinations: [...activeTrip.destinations, title] });
+    }
+
+    try {
+      await saveActiveTrip();
+      navigate('TRIP_PLANNER');
+    } catch {
+      if (!alreadyAdded) updateTrip({ destinations: activeTrip.destinations });
+      Alert.alert('Thêm chưa thành công', 'Không thể lưu điểm đến vào chuyến đi. Vui lòng thử lại.');
+    }
+  };
 
   return (
     <View style={styles.container}>
@@ -38,59 +56,54 @@ export const DestinationDetailsScreen: React.FC = () => {
 
           {/* Hero Content */}
           <View style={styles.heroOverlay}>
-            <Badge label={region.toUpperCase()} variant="coral" style={{ marginBottom: 4 }} />
+            {place && <Badge label={place.region.toUpperCase()} variant="coral" style={{ marginBottom: 4 }} />}
             <Text style={styles.heroTitle}>{title}</Text>
-            <Text style={styles.heroSubtitle}>{subtitle}</Text>
+            {place && <Text style={styles.heroSubtitle}>{place.subtitle}</Text>}
           </View>
         </View>
 
-        {/* Info Grid */}
-        <View style={styles.infoGrid}>
-          <View style={styles.infoCol}>
-            <Text style={styles.infoLabel}>EST. BUDGET</Text>
-            <Text style={[styles.infoVal, { color: palette.teal[600] }]}>{price}</Text>
-          </View>
-          <View style={styles.infoCol}>
-            <Text style={styles.infoLabel}>RATING</Text>
-            <Text style={[styles.infoVal, { color: palette.amber[500] }]}>{rating}</Text>
-          </View>
-          <View style={styles.infoCol}>
-            <Text style={styles.infoLabel}>DURATION</Text>
-            <Text style={styles.infoVal}>{duration}</Text>
-          </View>
-        </View>
-
-        {/* About Section */}
-        <Card style={styles.sectionCard}>
-          <Text style={styles.sectionHeader}>About Destination</Text>
-          <Text style={styles.bodyText}>{about}</Text>
-        </Card>
-
-        {/* Student Reviews */}
-        <Card style={styles.sectionCard}>
-          <Text style={styles.sectionHeader}>Student Reviews (28)</Text>
-          <View style={styles.reviewBox}>
-            <View style={styles.reviewMeta}>
-              <Text style={styles.reviewerName}>Thu Thảo • VKU</Text>
-              <Text style={styles.reviewStars}>★★★★★</Text>
+        {place && (
+          <>
+            {/* Info Grid */}
+            <View style={styles.infoGrid}>
+              <View style={styles.infoCol}>
+                <Text style={styles.infoLabel}>EST. BUDGET</Text>
+                <Text style={[styles.infoVal, { color: palette.teal[600] }]}>{place.price}</Text>
+              </View>
+              <View style={styles.infoCol}>
+                <Text style={styles.infoLabel}>RATING</Text>
+                <Text style={[styles.infoVal, { color: palette.amber[500] }]}>{place.rating}</Text>
+              </View>
+              <View style={styles.infoCol}>
+                <Text style={styles.infoLabel}>DURATION</Text>
+                <Text style={styles.infoVal}>{place.duration}</Text>
+              </View>
             </View>
-            <Text style={styles.reviewContent}>
-              Rent scooters for 120k VND/day and ride up Son Tra Peninsula before sunset!
-            </Text>
-          </View>
-        </Card>
+
+            {/* About Section */}
+            <Card style={styles.sectionCard}>
+              <Text style={styles.sectionHeader}>About Destination</Text>
+              <Text style={styles.bodyText}>{place.about}</Text>
+            </Card>
+          </>
+        )}
       </ScrollView>
 
       {/* Sticky Bottom Action Bar */}
       <View style={styles.bottomBar}>
-        <View>
-          <Text style={styles.savedLabel}>SAVED TO BOOKMARKS</Text>
-          <Text style={styles.readyText}>Ready to plan?</Text>
-        </View>
+        {activeTrip && (
+          <Button
+            title="+ Add to Trip"
+            variant="outline"
+            size="sm"
+            fullWidth={false}
+            onPress={handleAddToTrip}
+          />
+        )}
         <Button
-          title="+ Add to Trip"
+          title="Plan trip →"
           variant="secondary"
-          size="md"
+          size="sm"
           fullWidth={false}
           onPress={() => navigate('TRIP_PLANNER', { destinationTitle: title })}
         />
@@ -199,33 +212,9 @@ const styles = StyleSheet.create({
     color: palette.slate[600],
     lineHeight: typography.lineHeights.base,
   },
-  reviewBox: {
-    backgroundColor: palette.slate[50],
-    borderRadius: radii.md,
-    padding: spacing.base,
-    marginTop: spacing.xs,
-    borderWidth: 1,
-    borderColor: palette.slate[100],
-  },
-  reviewMeta: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 2,
-  },
-  reviewerName: {
-    fontSize: typography.fontSizes.xs,
-    fontWeight: typography.fontWeights.bold,
-    color: palette.slate[800],
-  },
-  reviewStars: {
-    color: palette.amber[500],
-    fontSize: typography.fontSizes.xs,
-  },
-  reviewContent: {
-    fontSize: typography.fontSizes.xs,
-    color: palette.slate[600],
-  },
   bottomBar: {
+    flexWrap: 'wrap',
+    gap: spacing.sm,
     backgroundColor: palette.common.white,
     borderTopWidth: 1,
     borderTopColor: palette.slate[100],
@@ -235,15 +224,5 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     borderRadius: radii.lg,
-  },
-  savedLabel: {
-    fontSize: typography.fontSizes['2xs'],
-    fontWeight: typography.fontWeights.bold,
-    color: palette.slate[400],
-  },
-  readyText: {
-    fontSize: typography.fontSizes.sm,
-    fontWeight: typography.fontWeights.extrabold,
-    color: palette.slate[900],
   },
 });

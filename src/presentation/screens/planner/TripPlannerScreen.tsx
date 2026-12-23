@@ -11,14 +11,18 @@ export const TripPlannerScreen: React.FC = () => {
   const { activeTrip, selectedDayIndex, setSelectedDayIndex, addActivity, updateActivity, removeActivity, saveActiveTrip, generateItinerary, isLoading, updateTrip } = useTripStore();
   const [newActivityTitle, setNewActivityTitle] = useState('');
   const [tripTitle, setTripTitle] = useState(params.destinationTitle ? `${params.destinationTitle} Summer Squad` : activeTrip?.title ?? 'Da Nang – Hoi An Summer Squad');
-  const [destination, setDestination] = useState(params.destinationTitle ?? activeTrip?.destinations.join(', ') ?? 'Da Nang');
+  const [destination, setDestination] = useState<string>(params.destinationTitle ?? activeTrip?.destinations.join(', ') ?? 'Da Nang');
   const [days, setDays] = useState('3');
   const [budget, setBudget] = useState(String(activeTrip?.budgetTotal ?? 3000000));
   const [startDate, setStartDate] = useState(activeTrip?.startDate ?? new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }));
   const [preferences, setPreferences] = useState('Ẩm thực địa phương, văn hóa và thiên nhiên');
+  const [isPreview, setIsPreview] = useState(Boolean(params.destinationTitle));
   const [plannerError, setPlannerError] = useState('');
   const [editingActivityId, setEditingActivityId] = useState<string | null>(null);
   const [editingActivityTitle, setEditingActivityTitle] = useState('');
+
+  const destinations = Array.from(new Set(destination.split(',').map(item => item.trim()).filter(Boolean)));
+  const budgetAmount = Number(budget.replace(/[\s,]/g, ''));
 
   const handleAddActivity = async () => {
     if (!newActivityTitle.trim() || !activeTrip) return;
@@ -41,22 +45,22 @@ export const TripPlannerScreen: React.FC = () => {
 
   const handleSaveTrip = async () => {
     const dayCount = Number(days);
-    const parsedStartDate = new Date(startDate);
-    if (!tripTitle.trim() || !destination.trim() || !Number(budget.replace(/[\s,]/g, '')) || !Number.isInteger(dayCount) || dayCount < 1 || dayCount > 14 || Number.isNaN(parsedStartDate.getTime())) {
+    if (!tripTitle.trim() || !destinations.length || !Number.isFinite(budgetAmount) || budgetAmount <= 0 || !Number.isInteger(dayCount) || dayCount < 1 || dayCount > 14 || Number.isNaN(new Date(startDate).getTime())) {
       Alert.alert('Thiếu thông tin', 'Kiểm tra tên chuyến đi, điểm đến, ngày khởi hành, số ngày và ngân sách.');
       return;
     }
-    const parsedEndDate = new Date(parsedStartDate);
+    const parsedEndDate = new Date(startDate);
     parsedEndDate.setDate(parsedEndDate.getDate() + dayCount - 1);
     updateTrip({
       title: tripTitle.trim(),
-      destinations: destination.split(',').map((item: string) => item.trim()).filter(Boolean),
-      budgetTotal: Number(budget.replace(/[\s,]/g, '')),
-      startDate: parsedStartDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+      destinations,
+      budgetTotal: budgetAmount,
+      startDate: new Date(startDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
       endDate: parsedEndDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
     });
     try {
       await saveActiveTrip();
+      setIsPreview(false);
       Alert.alert('Đã lưu', 'Chuyến đi đã được lưu trên thiết bị và đồng bộ nếu có mạng.');
     } catch {
       Alert.alert('Lưu chưa thành công', 'Không thể lưu chuyến đi vào bộ nhớ thiết bị.');
@@ -65,14 +69,14 @@ export const TripPlannerScreen: React.FC = () => {
 
   const handleGenerateItinerary = async () => {
     const dayCount = Number(days);
-    const budgetAmount = Number(budget.replace(/[\s,]/g, ''));
-    if (!tripTitle.trim() || !destination.trim() || !Number.isInteger(dayCount) || dayCount < 1 || dayCount > 14 || budgetAmount <= 0 || Number.isNaN(new Date(startDate).getTime())) {
+    if (!tripTitle.trim() || !destinations.length || !Number.isInteger(dayCount) || dayCount < 1 || dayCount > 14 || !Number.isFinite(budgetAmount) || budgetAmount <= 0 || Number.isNaN(new Date(startDate).getTime())) {
       setPlannerError('Nhập tên chuyến đi, điểm đến, ngày khởi hành hợp lệ, 1–14 ngày và ngân sách lớn hơn 0.');
       return;
     }
     setPlannerError('');
     try {
-      await generateItinerary(destination.trim().split(',')[0], dayCount, budgetAmount, preferences, tripTitle.trim(), startDate);
+      await generateItinerary(destinations[0], dayCount, budgetAmount, preferences, tripTitle.trim(), startDate);
+      setIsPreview(false);
     } catch (error) {
       setPlannerError(error instanceof Error ? error.message : 'Không thể tạo lịch trình. Vui lòng thử lại.');
     }
@@ -108,7 +112,7 @@ export const TripPlannerScreen: React.FC = () => {
           <Text style={styles.backBtnText}>← Back</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Trip Planner</Text>
-        <TouchableOpacity onPress={handleSaveTrip}>
+        <TouchableOpacity disabled={isLoading || !activeTrip} onPress={handleSaveTrip}>
           <Text style={styles.saveBtnText}>Save</Text>
         </TouchableOpacity>
       </View>
@@ -116,6 +120,11 @@ export const TripPlannerScreen: React.FC = () => {
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
         {/* Trip Meta Card */}
         <Card style={styles.metaCard}>
+          {isPreview && activeTrip && (
+            <Text style={styles.helperText}>
+              Bản nháp. Lưu sẽ cập nhật chuyến “{activeTrip.title}”. Tạo lịch bằng AI sẽ thay thế lịch hiện tại.
+            </Text>
+          )}
           <Input label="TRIP TITLE" value={tripTitle} onChangeText={setTripTitle} placeholder="Summer trip" />
           <Input label="DESTINATIONS (separate with commas)" value={destination} onChangeText={setDestination} placeholder="Da Nang, Hoi An" />
           <Input label="START DATE" value={startDate} onChangeText={setStartDate} placeholder="Nov 12, 2026" />
@@ -128,84 +137,88 @@ export const TripPlannerScreen: React.FC = () => {
           </View>
 
           <Input label="PREFERENCES" value={preferences} onChangeText={setPreferences} multiline placeholder="Ẩm thực, thiên nhiên..." />
-          <Button title={isLoading ? 'Đang tạo lịch trình…' : '✨ Generate itinerary with AI'} variant="primary" isLoading={isLoading} onPress={handleGenerateItinerary} />
-          {plannerError ? <Text style={styles.errorText}>{plannerError}</Text> : <Text style={styles.helperText}>Cần EXPO_PUBLIC_GEMINI_API_KEY để gọi Gemini.</Text>}
+          <Button title={isLoading ? 'Đang tạo lịch trình…' : plannerError ? 'Thử lại' : '✨ Generate itinerary with AI'} variant="primary" isLoading={isLoading} onPress={handleGenerateItinerary} />
+          {plannerError ? <Text style={styles.errorText}>{plannerError}</Text> : <Text style={styles.helperText}>AI sẽ tạo lịch cho điểm đến đầu tiên.</Text>}
 
           <View style={styles.badgeRow}>
-            {(activeTrip?.destinations ?? []).map((item) => <Badge key={item} label={`📍 ${item}`} variant="teal" />)}
+            {destinations.map((item) => <Badge key={item} label={`📍 ${item}`} variant="teal" />)}
           </View>
         </Card>
 
-        {/* Day Selector */}
-        <View style={styles.daySelector}>
-          {Array.from({ length: visibleDayCount }, (_, index) => index + 1).map((day) => (
-            <TouchableOpacity
-              key={day}
-              onPress={() => setSelectedDayIndex(day)}
-              style={[
-                styles.dayButton,
-                selectedDayIndex === day && styles.dayButtonActive,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.dayButtonText,
-                  selectedDayIndex === day && styles.dayButtonTextActive,
-                ]}
-              >
-                Day {day}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
+        {!isPreview && (
+          <>
+            {/* Day Selector */}
+            <View style={styles.daySelector}>
+              {Array.from({ length: visibleDayCount }, (_, index) => index + 1).map((day) => (
+                <TouchableOpacity
+                  key={day}
+                  onPress={() => setSelectedDayIndex(day)}
+                  style={[
+                    styles.dayButton,
+                    selectedDayIndex === day && styles.dayButtonActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.dayButtonText,
+                      selectedDayIndex === day && styles.dayButtonTextActive,
+                    ]}
+                  >
+                    Day {day}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
 
-        {/* Day Activities */}
-        <Card style={styles.activitiesCard}>
-          <Text style={styles.sectionTitle}>Daily Schedule (Day {selectedDayIndex})</Text>
-          {(activeTrip?.activities ?? [])
-            .filter((a) => a.dayIndex === selectedDayIndex)
-            .map((act) => (
-              <View key={act.id} style={styles.activityItem}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.activityTime}>{act.time} · {act.locationName ?? destination}</Text>
-                  {editingActivityId === act.id ? <Input value={editingActivityTitle} onChangeText={setEditingActivityTitle} containerStyle={{ marginTop: spacing.xs, marginBottom: 0 }} /> : <Text style={styles.activityTitle}>{act.title}</Text>}
-                  {typeof act.estimatedCost === 'number' && <Text style={styles.activityCost}>{act.estimatedCost.toLocaleString()} VND</Text>}
-                </View>
-                <View style={styles.activityActions}>
-                  <TouchableOpacity onPress={() => void handleEditActivity(act)}><Text style={styles.activityAction}>{editingActivityId === act.id ? 'Save' : 'Edit'}</Text></TouchableOpacity>
-                  <TouchableOpacity onPress={async () => {
-                    try {
-                      await removeActivity(act.id);
-                    } catch {
-                      Alert.alert('Xóa chưa thành công', 'Không thể xóa hoạt động.');
-                    }
-                  }}><Text style={styles.removeAction}>Remove</Text></TouchableOpacity>
-                </View>
-              </View>
-            ))}
+            {/* Day Activities */}
+            <Card style={styles.activitiesCard}>
+              <Text style={styles.sectionTitle}>Daily Schedule (Day {selectedDayIndex})</Text>
+              {(activeTrip?.activities ?? [])
+                .filter((a) => a.dayIndex === selectedDayIndex)
+                .map((act) => (
+                  <View key={act.id} style={styles.activityItem}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.activityTime}>{act.time} · {act.locationName ?? destination}</Text>
+                      {editingActivityId === act.id ? <Input value={editingActivityTitle} onChangeText={setEditingActivityTitle} containerStyle={{ marginTop: spacing.xs, marginBottom: 0 }} /> : <Text style={styles.activityTitle}>{act.title}</Text>}
+                      {typeof act.estimatedCost === 'number' && <Text style={styles.activityCost}>{act.estimatedCost.toLocaleString()} VND</Text>}
+                    </View>
+                    <View style={styles.activityActions}>
+                      <TouchableOpacity onPress={() => void handleEditActivity(act)}><Text style={styles.activityAction}>{editingActivityId === act.id ? 'Save' : 'Edit'}</Text></TouchableOpacity>
+                      <TouchableOpacity onPress={async () => {
+                        try {
+                          await removeActivity(act.id);
+                        } catch {
+                          Alert.alert('Xóa chưa thành công', 'Không thể xóa hoạt động.');
+                        }
+                      }}><Text style={styles.removeAction}>Remove</Text></TouchableOpacity>
+                    </View>
+                  </View>
+                ))}
 
-          <Input
-            placeholder="Thêm hoạt động mới vào Day..."
-            value={newActivityTitle}
-            onChangeText={setNewActivityTitle}
-            containerStyle={{ marginTop: spacing.md }}
-          />
-          <Button
-            title="+ Add Activity to Day"
-            variant="outline"
-            size="sm"
-            onPress={handleAddActivity}
-          />
-        </Card>
+              <Input
+                placeholder="Thêm hoạt động mới vào Day..."
+                value={newActivityTitle}
+                onChangeText={setNewActivityTitle}
+                containerStyle={{ marginTop: spacing.md }}
+              />
+              <Button
+                title="+ Add Activity to Day"
+                variant="outline"
+                size="sm"
+                onPress={handleAddActivity}
+              />
+            </Card>
 
-        {/* Big Dashboard Button */}
-        <Button
-          title="Open Trip Itinerary Dashboard →"
-          variant="secondary"
-          size="lg"
-          onPress={() => navigate('TRIP_DETAILS')}
-          style={{ marginTop: spacing.base }}
-        />
+            {/* Big Dashboard Button */}
+            <Button
+              title="Open Trip Itinerary Dashboard →"
+              variant="secondary"
+              size="lg"
+              onPress={() => navigate('TRIP_DETAILS')}
+              style={{ marginTop: spacing.base }}
+            />
+          </>
+        )}
       </ScrollView>
     </View>
   );
