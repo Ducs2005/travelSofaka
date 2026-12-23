@@ -1,5 +1,42 @@
 import { Activity } from '@/domain/entities/activity';
 
+const GEMINI_TIMEOUT_MS = 20_000;
+
+/** Chuẩn hóa chuỗi giờ LLM trả về sang định dạng 24h HH:MM */
+export function normalizeActivityTime(value: unknown): string {
+  if (typeof value !== 'string') return '09:00';
+  const text = value.trim();
+  const ampm = /^(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec(text);
+  if (ampm) {
+    let hour = Number(ampm[1]) % 12;
+    if (ampm[3].toUpperCase() === 'PM') hour += 12;
+    return `${String(hour).padStart(2, '0')}:${ampm[2]}`;
+  }
+  const vnHour = /^(\d{1,2})[hH:](\d{1,2})?$/.exec(text);
+  if (vnHour) {
+    const hour = Math.min(23, Math.max(0, Number(vnHour[1])));
+    const min = Math.min(59, Math.max(0, Number(vnHour[2] ?? '0')));
+    return `${String(hour).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+  }
+  return '09:00';
+}
+
+/** Cân đối tổng chi phí dự kiến của các hoạt động AI sao cho không vượt quá ngân sách chuyến đi */
+export function capActivitiesToBudget(activities: Activity[], budget: number): Activity[] {
+  if (!Number.isFinite(budget) || budget <= 0) return activities;
+  const total = activities.reduce((sum, a) => sum + (a.estimatedCost ?? 0), 0);
+  if (total <= budget) return activities;
+
+  const ratio = budget / total;
+  const step = budget >= activities.length * 1000 ? 1000 : 1;
+  return activities.map((activity) => {
+    const cost = activity.estimatedCost ?? 0;
+    if (cost <= 0) return activity;
+    const scaled = Math.floor((cost * ratio) / step) * step;
+    return { ...activity, estimatedCost: Math.max(0, scaled) };
+  });
+}
+
 export async function generateGeminiItinerary(
   destination: string,
   days: number,
@@ -9,17 +46,32 @@ export async function generateGeminiItinerary(
   if (!destination.trim() || !Number.isInteger(days) || days < 1 || !Number.isFinite(budget) || budget <= 0) {
     throw new Error('Vui lòng nhập điểm đến, số ngày và ngân sách hợp lệ.');
   }
-  const apiKey = process.env.EXPO_PUBLIC_GEMINI_API_KEY;
+  const apiKey = process.env.EXPO_PUBLIC_GEMINI_API_KEY?.trim();
   if (!apiKey) throw new Error('Chưa cấu hình EXPO_PUBLIC_GEMINI_API_KEY.');
 
-  const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: `Tạo lịch trình thực tế cho chuyến đi ${days} ngày tại ${destination}, tổng ngân sách không vượt quá ${budget} VND. Ưu tiên: ${preferences.trim() || 'khám phá địa phương'}. Tạo 3 hoạt động mỗi ngày, sắp xếp theo giờ. Chỉ trả JSON array; mỗi hoạt động có dayIndex (integer từ 1 đến ${days}), time (HH:MM), title (string), locationName (string), estimatedCost (number VND).` }] }],
-      generationConfig: { responseMimeType: 'application/json' },
-    }),
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+
+  let response: Response;
+  try {
+    response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+      signal: controller.signal,
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: `Tạo lịch trình thực tế cho chuyến đi ${days} ngày tại ${destination}, tổng ngân sách không vượt quá ${budget} VND. Ưu tiên: ${preferences.trim() || 'khám phá địa phương'}. Tạo 3 hoạt động mỗi ngày, sắp xếp theo giờ. Chỉ trả JSON array; mỗi hoạt động có dayIndex (integer từ 1 đến ${days}), time (HH:MM định dạng 24 giờ), title (string), locationName (string), estimatedCost (number VND).` }] }],
+        generationConfig: { responseMimeType: 'application/json' },
+      }),
+    });
+  } catch (error) {
+    if ((error as { name?: string } | null)?.name === 'AbortError') {
+      throw new Error('Gemini phản hồi quá lâu. Vui lòng thử lại.');
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+
   if (!response.ok) {
     if (response.status === 429) throw new Error('Gemini đang quá tải. Vui lòng thử lại sau ít phút.');
     throw new Error('Gemini không tạo được lịch trình. Kiểm tra API key hoặc thử lại sau.');
@@ -37,7 +89,7 @@ export async function generateGeminiItinerary(
   }
   if (!Array.isArray(parsed) || parsed.length === 0) throw new Error('Gemini trả về lịch trình trống hoặc sai định dạng.');
 
-  return parsed.map((raw: unknown, index: number) => {
+  const normalized: Activity[] = parsed.map((raw: unknown, index: number) => {
     if (!raw || typeof raw !== 'object') throw new Error('Gemini trả về hoạt động sai định dạng.');
     const item = raw as Record<string, unknown>;
     const dayIndex = Number(item.dayIndex);
@@ -49,10 +101,13 @@ export async function generateGeminiItinerary(
       id: `ai_${Date.now()}_${index}`,
       tripId: '',
       dayIndex,
-      time: typeof item.time === 'string' ? item.time : '09:00',
+      time: normalizeActivityTime(item.time),
       title: item.title.trim(),
-      locationName: typeof item.locationName === 'string' ? item.locationName : destination,
-      estimatedCost: Number.isFinite(estimatedCost) && estimatedCost > 0 ? estimatedCost : 0,
+      locationName: typeof item.locationName === 'string' && item.locationName.trim() ? item.locationName.trim() : destination,
+      estimatedCost: Number.isFinite(estimatedCost) && estimatedCost > 0 ? Math.round(estimatedCost) : 0,
     };
   });
+
+  normalized.sort((a, b) => a.dayIndex - b.dayIndex || a.time.localeCompare(b.time));
+  return capActivitiesToBudget(normalized, budget);
 }

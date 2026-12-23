@@ -14,6 +14,7 @@ import { appendDestination, plannerDraft } from '../src/presentation/screens/pla
 import { drainSyncQueue } from '../src/data/datasources/sync/drainSyncQueue';
 import { tripStatus } from '../src/domain/usecases/trip/tripDates';
 import { CalculateBudgetUseCase } from '../src/domain/usecases/expense/CalculateBudgetUseCase';
+import { capActivitiesToBudget, normalizeActivityTime } from '../src/data/datasources/remote/ai/gemini_itinerary';
 
 const dir = mkdtempSync(join(tmpdir(), 'trip-expenses-'));
 const file = join(dir, 'test.db');
@@ -56,6 +57,10 @@ stub(base + 'remote/firestore/TripRemoteDataSource', {
     async getTrips() {
       if (remoteTripsError) throw remoteTripsError;
       return remoteTrips;
+    }
+    async findUserByEmail(email: string) {
+      if (email === 'bob@vku.udn.vn') return { uid: 'bob', displayName: 'Ngọc Đức' };
+      return null;
     }
   },
 });
@@ -233,7 +238,8 @@ test('Trip and receipt lifecycle on disk', async t => {
     expenses().startManualEntry();
     await expenses().addExpense({ ...input, tripId: b, isFromOCR: false, amount: 50000 });
     assert.equal(expenses().totalSpent, 50000);
-    assert.equal(expenses().budgetUsagePercentage, 0);
+    assert.equal(expenses().budgetUsagePercentage, 100);
+    assert.equal(expenses().budgetStatus, 'EXCEEDED');
     assert.equal(expenses().expenses[0].isFromOCR, false);
     await trips().selectTrip(a);
     await settle();
@@ -430,5 +436,54 @@ test('Trip and receipt lifecycle on disk', async t => {
     assert.equal(expenses().totalBudget, 0);
     await trips().restore();
     assert.equal(trips().activeTrip, null);
+  });
+  await t.test('multi-device synced trip update, group members, draft activities & AI budget cap', async () => {
+    await login('dave');
+    remoteTrips = [{
+      ...draft, id: 'sync_trip_1', creatorUid: 'dave', joinedMemberUids: ['dave'],
+      memberAliases: { dave: 'Dave' }, createdAt: 1000, spentTotal: 0, activities: [], isSynced: true,
+    }];
+    await trips().restore();
+    await settle();
+    assert.equal(trips().activeTrip?.title, 'A');
+
+    // Device B updates title & budget on server -> Device A refreshes and receives updates
+    remoteTrips = [{ ...remoteTrips[0], title: 'A từ máy B', budgetTotal: 4500000 }];
+    await trips().restore();
+    await settle();
+    assert.equal(trips().activeTrip?.title, 'A từ máy B');
+    assert.equal(trips().activeTrip?.budgetTotal, 4500000);
+
+    // Add real user by email + companion by name, then remove companion while keeping alias
+    await trips().addMember('bob@vku.udn.vn');
+    await trips().addMember('Minh Anh');
+    assert.ok(trips().activeTrip?.joinedMemberUids.includes('bob'));
+    assert.equal(trips().memberLabels.bob, 'Ngọc Đức');
+    const guestId = trips().activeTrip!.joinedMemberUids.find(id => id.startsWith('guest_'))!;
+    assert.equal(trips().memberLabels[guestId], 'Minh Anh');
+    await assert.rejects(trips().removeMember('dave'), /chủ chuyến/);
+    await trips().removeMember(guestId);
+    assert.ok(!trips().activeTrip?.joinedMemberUids.includes(guestId));
+    assert.equal(trips().activeTrip?.memberAliases?.[guestId], 'Minh Anh');
+
+    // Manual draft activities on new trip + trim orphaned dayIndex when shortening trip
+    await trips().savePlan(draft, undefined, {
+      draftActivities: [
+        { id: 'd1', tripId: '', dayIndex: 1, time: '08:30', title: 'Sáng ngày 1' },
+        { id: 'd3', tripId: '', dayIndex: 3, time: '14:00', title: 'Ngày 3 vượt khung' },
+      ],
+    });
+    await settle();
+    assert.deepEqual(trips().activeTrip?.activities.map(x => x.id), ['d1']);
+
+    // Gemini time normalization & budget capping
+    assert.equal(normalizeActivityTime('2:30 PM'), '14:30');
+    assert.equal(normalizeActivityTime('8h05'), '08:05');
+    const capped = capActivitiesToBudget([
+      { id: '1', tripId: '', dayIndex: 1, time: '09:00', title: 'A', estimatedCost: 2000000 },
+      { id: '2', tripId: '', dayIndex: 1, time: '14:00', title: 'B', estimatedCost: 2000000 },
+    ], 1500000);
+    const cappedSum = capped.reduce((s, a) => s + (a.estimatedCost ?? 0), 0);
+    assert.ok(cappedSum <= 1500000 && cappedSum > 0);
   });
 });

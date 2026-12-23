@@ -11,12 +11,14 @@
     "test": "tsx scripts/test_ocr_and_budget.ts",
     "test:integrity": "tsx scripts/test_integrity.ts",
     "test:offline": "tsx scripts/test_offline_sync.ts",
+    "test:all": "npm run typecheck && tsx scripts/test_integrity.ts && tsx scripts/test_ui.ts && tsx scripts/test_favorites.ts && tsx scripts/test_explore.ts && tsx scripts/test_account.ts && tsx scripts/test_trip_expenses.ts && tsx scripts/test_offline_sync.ts && tsx scripts/test_ocr_and_budget.ts",
     "test:cloudinary": "node scripts/test_cloudinary_upload.mjs",
     "test:social-e2e": "node scripts/test_social_e2e.mjs"
   },
   "dependencies": {
     "@expo/metro-runtime": "~58.0.19",
     "@expo/vector-icons": "^15.0.2",
+    "@react-native-async-storage/async-storage": "2.2.0",
     "@react-native-community/netinfo": "^12.0.1",
     "@react-native-google-signin/google-signin": "^17.0.0",
     "@react-native-ml-kit/text-recognition": "^2.0.0",

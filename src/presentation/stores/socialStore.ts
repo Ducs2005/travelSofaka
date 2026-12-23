@@ -5,6 +5,7 @@ import { SyncResult } from '@/domain/entities/sync';
 import {
   AddCommentUseCase,
   CreatePostUseCase,
+  DeletePostUseCase,
   GetFeedPostsUseCase,
   GetPostCommentsUseCase,
   ToggleLikePostUseCase,
@@ -16,6 +17,7 @@ import { useAuthStore } from '@/presentation/stores/authStore';
 const postRepository = new PostRepositoryImpl();
 const getFeedPosts = new GetFeedPostsUseCase(postRepository);
 const createPost = new CreatePostUseCase(postRepository);
+const deletePostUseCase = new DeletePostUseCase(postRepository);
 const toggleLikePost = new ToggleLikePostUseCase(postRepository);
 const getPostComments = new GetPostCommentsUseCase(postRepository);
 const addPostComment = new AddCommentUseCase(postRepository);
@@ -50,6 +52,7 @@ interface SocialState {
 
   loadFeed: (options?: { silent?: boolean }) => Promise<void>;
   publishPost: (input: PublishPostInput) => Promise<TravelPost>;
+  deletePost: (postId: string) => Promise<void>;
   toggleLike: (postId: string) => Promise<void>;
   loadComments: (postId: string) => Promise<void>;
   addComment: (postId: string, body: string) => Promise<boolean>;
@@ -126,6 +129,30 @@ export const useSocialStore = create<SocialState>((set, get) => ({
         isPublishing: false,
         error: displayError(error, 'Không đăng được bài viết.'),
       });
+      throw error;
+    }
+  },
+
+  deletePost: async (postId) => {
+    const token = session;
+    try {
+      await deletePostUseCase.execute(postId);
+      if (token !== session) return;
+      set((state) => {
+        const nextComments = { ...state.commentsByPost };
+        delete nextComments[postId];
+        return {
+          posts: state.posts.filter((post) => post.id !== postId),
+          likedPostIds: state.likedPostIds.filter((id) => id !== postId),
+          commentsByPost: nextComments,
+          error: null,
+        };
+      });
+      void syncEngine.syncNow(true).catch(console.warn);
+      await get().refreshPendingCount();
+    } catch (error) {
+      if (token !== session) throw error;
+      set({ error: displayError(error, 'Không xóa được bài viết.') });
       throw error;
     }
   },

@@ -37,6 +37,7 @@ export class TripLocalDataSource {
       budgetTotal: tripRow.budget_total,
       spentTotal: tripRow.spent_total,
       joinedMemberUids: JSON.parse(tripRow.joined_member_uids),
+      memberAliases: tripRow.member_aliases ? JSON.parse(tripRow.member_aliases) : {},
       isActive: Boolean(tripRow.selected),
       isSynced: Boolean(tripRow.is_synced),
       createdAt: tripRow.created_at,
@@ -56,11 +57,11 @@ export class TripLocalDataSource {
   async saveTrip(trip: TripPlan, db: Awaited<ReturnType<typeof getDatabase>>): Promise<void> {
     await db.runAsync(
       `INSERT INTO trips
-      (id, creator_uid, title, destinations, start_date, end_date, budget_total, spent_total, joined_member_uids, is_active, is_synced, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      (id, creator_uid, title, destinations, start_date, end_date, budget_total, spent_total, joined_member_uids, member_aliases, is_active, is_synced, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET title=excluded.title, destinations=excluded.destinations,
       start_date=excluded.start_date, end_date=excluded.end_date, budget_total=excluded.budget_total,
-      joined_member_uids=excluded.joined_member_uids, is_synced=excluded.is_synced`,
+      joined_member_uids=excluded.joined_member_uids, member_aliases=excluded.member_aliases, is_synced=excluded.is_synced`,
       [
         trip.id,
         trip.creatorUid,
@@ -71,6 +72,7 @@ export class TripLocalDataSource {
         trip.budgetTotal,
         trip.spentTotal,
         JSON.stringify(trip.joinedMemberUids),
+        JSON.stringify(trip.memberAliases ?? {}),
         trip.isActive ? 1 : 0,
         trip.isSynced ? 1 : 0,
         trip.createdAt,

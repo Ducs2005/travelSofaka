@@ -5,10 +5,6 @@ import { compressImageForUpload } from './imageCompression';
 import type { CompressedImage } from './imageCompression';
 import type { PostImageStorage } from './PostImageStorage';
 
-const CLOUD_NAME = process.env.EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME;
-const POST_UPLOAD_PRESET = process.env.EXPO_PUBLIC_CLOUDINARY_UPLOAD_PRESET;
-const AVATAR_UPLOAD_PRESET = process.env.EXPO_PUBLIC_CLOUDINARY_AVATAR_UPLOAD_PRESET;
-
 interface CloudinaryUploadResponse {
   secure_url?: string;
   error?: { message?: string };
@@ -24,15 +20,19 @@ export class CloudinaryStorageDataSource implements PostImageStorage {
   }
 
   uploadPostImage(localUri: string): Promise<string> {
-    return this.uploadImage(localUri, POST_UPLOAD_PRESET);
+    return this.uploadImage(localUri, process.env.EXPO_PUBLIC_CLOUDINARY_UPLOAD_PRESET?.trim());
   }
 
   uploadAvatarImage(localUri: string): Promise<string> {
-    return this.uploadImage(localUri, AVATAR_UPLOAD_PRESET);
+    const preset =
+      process.env.EXPO_PUBLIC_CLOUDINARY_AVATAR_UPLOAD_PRESET?.trim() ||
+      process.env.EXPO_PUBLIC_CLOUDINARY_UPLOAD_PRESET?.trim();
+    return this.uploadImage(localUri, preset);
   }
 
   private async uploadImage(localUri: string, preset: string | undefined): Promise<string> {
-    if (!CLOUD_NAME || !preset) throw new Error('Chưa cấu hình preset tải ảnh Cloudinary.');
+    const cloudName = process.env.EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME?.trim();
+    if (!cloudName || !preset) throw new Error('Chưa cấu hình preset tải ảnh Cloudinary.');
     const compressed = await this.compressImage(localUri);
     const formData = new FormData();
     formData.append('upload_preset', preset);
@@ -42,7 +42,7 @@ export class CloudinaryStorageDataSource implements PostImageStorage {
     formData.append('file', image, 'image.jpg');
 
     const response = await fetch(
-      `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/image/upload`,
+      `https://api.cloudinary.com/v1_1/${cloudName}/image/upload`,
       { method: 'POST', body: formData }
     );
     const json = (await response.json()) as CloudinaryUploadResponse;

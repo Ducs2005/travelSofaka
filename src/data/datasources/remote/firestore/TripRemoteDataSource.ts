@@ -102,6 +102,22 @@ export class TripRemoteDataSource {
     await deleteDoc(trip);
   }
 
+  async findUserByEmail(email: string): Promise<{ uid: string; displayName: string } | null> {
+    const normalized = email.trim().toLowerCase();
+    if (!normalized) return null;
+    const q = query(collection(db, 'users'), where('email', '==', normalized), limit(1));
+    const snap = await getDocsFromServer(q);
+    if (snap.empty) return null;
+    const docSnap = snap.docs[0];
+    const data = docSnap.data();
+    return {
+      uid: (typeof data.uid === 'string' && data.uid) ? data.uid : docSnap.id,
+      displayName: (typeof data.displayName === 'string' && data.displayName.trim())
+        ? data.displayName.trim()
+        : normalized,
+    };
+  }
+
   async upsertTrip(trip: TripPlan): Promise<void> {
     const { id, ...rest } = trip;
     await setDoc(doc(this.col, id), { ...rest, isSynced: true }, { merge: true });

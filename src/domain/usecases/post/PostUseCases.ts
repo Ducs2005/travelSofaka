@@ -28,6 +28,17 @@ export class CreatePostUseCase {
   }
 }
 
+export class DeletePostUseCase {
+  constructor(private readonly postRepository: IPostRepository) {}
+
+  async execute(postId: string): Promise<void> {
+    if (!postId.trim()) {
+      throw new Error('Mã bài viết không hợp lệ.');
+    }
+    return this.postRepository.deletePost(postId);
+  }
+}
+
 export class ToggleLikePostUseCase {
   constructor(private readonly postRepository: IPostRepository) {}
 

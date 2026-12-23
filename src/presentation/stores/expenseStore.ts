@@ -1,7 +1,7 @@
 import type { TripPlan } from '@/domain/entities/trip';
 import { create } from 'zustand';
 import { ExpenseCategory, ExpenseItem } from '@/domain/entities/expense';
-import { OCRScanResult } from '@/domain/repositories/expense_repository';
+import { OCRScanOptions, OCRScanResult } from '@/domain/repositories/expense_repository';
 import { ExpenseRepositoryImpl } from '@/data/repositories/ExpenseRepositoryImpl';
 import {
   CalculateBudgetUseCase,
@@ -36,7 +36,7 @@ export interface ExpenseState {
   deleteExpense: (id: string) => Promise<void>;
   setBudget: (budget: number) => void;
   setExpenses: (expenses: ExpenseItem[]) => void;
-  scanReceipt: (imageUri: string, base64Data?: string) => Promise<OCRScanResult>;
+  scanReceipt: (imageUri: string, base64Data?: string, options?: OCRScanOptions) => Promise<OCRScanResult>;
   startManualEntry: () => void;
   setLatestOCRResult: (result: OCRScanResult | null) => void;
   getCategoryTotal: (category: ExpenseCategory) => number;
@@ -172,13 +172,13 @@ export const useExpenseStore = create<ExpenseState>((set, get) => ({
     });
   },
 
-  scanReceipt: async (imageUri: string, base64Data?: string) => {
+  scanReceipt: async (imageUri: string, base64Data?: string, options?: OCRScanOptions) => {
     const token = generation;
     const tripId = get().tripId;
     if (!tripId || get().isScanningOCR) throw Error('Hãy chọn chuyến đi.');
     set({ isScanningOCR: true, scanTripId: tripId, latestOCRResult: null });
     try {
-      const result = await expenseRepository.scanReceiptOCR(imageUri, base64Data);
+      const result = await expenseRepository.scanReceiptOCR(imageUri, base64Data, options);
       if (token !== generation) throw Error('Chuyến đi đã thay đổi.');
       set({
         latestOCRResult: result,

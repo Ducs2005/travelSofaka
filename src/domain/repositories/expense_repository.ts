@@ -6,6 +6,13 @@ export interface OCRLineItem {
   quantity?: number;
 }
 
+export interface OCRScanOptions {
+  /** Chỉ gửi ảnh hóa đơn ra dịch vụ Cloud OCR khi người dùng đã xác nhận quyền riêng tư */
+  allowCloudOCR?: boolean;
+}
+
+export type OCRSource = 'mlkit' | 'cloud' | 'tesseract' | 'sample' | 'none';
+
 export interface OCRScanResult {
   merchantName: string;
   date: string;
@@ -15,6 +22,7 @@ export interface OCRScanResult {
   rawText?: string;
   imageUri?: string;
   lineItems?: OCRLineItem[];
+  ocrSource?: OCRSource;
 }
 
 export interface IExpenseRepository {
@@ -22,6 +30,6 @@ export interface IExpenseRepository {
   addExpense(expense: Omit<ExpenseItem, 'id' | 'createdAt' | 'isSynced'>): Promise<ExpenseItem>;
   updateExpense(item: ExpenseItem): Promise<ExpenseItem>;
   deleteExpense(id: string, tripId: string): Promise<void>;
-  scanReceiptOCR(imageUri: string, base64Data?: string): Promise<OCRScanResult>;
+  scanReceiptOCR(imageUri: string, base64Data?: string, options?: OCRScanOptions): Promise<OCRScanResult>;
 }
 

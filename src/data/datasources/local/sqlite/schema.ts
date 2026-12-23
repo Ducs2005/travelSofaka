@@ -18,6 +18,7 @@ export const CREATE_TRIPS_TABLE = `
     budget_total REAL NOT NULL,
     spent_total REAL NOT NULL DEFAULT 0,
     joined_member_uids TEXT NOT NULL, -- JSON array of strings
+    member_aliases TEXT NOT NULL DEFAULT '{}', -- JSON map of memberId -> displayName
     is_active INTEGER NOT NULL DEFAULT 1,
     is_synced INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL

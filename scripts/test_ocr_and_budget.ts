@@ -1,8 +1,9 @@
 import { ParseReceiptTextUseCase } from '../src/domain/usecases/ocr/ParseReceiptTextUseCase';
 import { CalculateBudgetUseCase } from '../src/domain/usecases/expense/CalculateBudgetUseCase';
+import { MLKitOCRDataSource } from '../src/data/datasources/remote/ocr/MLKitOCRDataSource';
 import { ExpenseItem } from '../src/domain/entities/expense';
 
-function runTests() {
+async function runTests() {
   console.log('====================================================');
   console.log('🧪 TESTING OCR PARSER & BUDGET USECASES (Lê Hữu Anh Tú)');
   console.log('====================================================\n');
@@ -227,9 +228,58 @@ TỔNG CỘNG: 104,000 đ`;
   assert(budgetSummary3.status === 'EXCEEDED', `Status is EXCEEDED (>=100%): ${budgetSummary3.status}`);
   assert(budgetSummary3.statusColor === '#FF6B6B', `Status color is Coral: ${budgetSummary3.statusColor}`);
 
+  // 4. Boundary & Zero-budget precision checks (BE-05)
+  console.log('\n--- Test 9: Budget Boundary Rounding & Zero-Budget Edge Cases ---');
+  const makeBoundaryExp = (amount: number): ExpenseItem => ({
+    id: 'b1',
+    tripId: 'trip_1',
+    merchantName: 'Boundary',
+    date: '23/12/2026',
+    amount,
+    category: 'FOOD',
+    isFromOCR: false,
+    splitMemberUids: ['u1'],
+    createdAt: 1,
+    isSynced: true,
+  });
+  const b799 = budgetUseCase.execute(1000000, [makeBoundaryExp(799999)]);
+  assert(b799.usagePercentage === 79.9 && b799.status === 'SAFE', `799,999/1,000,000 => ${b799.usagePercentage}% (${b799.status})`);
+  const b800 = budgetUseCase.execute(1000000, [makeBoundaryExp(800000)]);
+  assert(b800.usagePercentage === 80 && b800.status === 'WARNING', `800,000/1,000,000 => ${b800.usagePercentage}% (${b800.status})`);
+  const b999 = budgetUseCase.execute(1000000, [makeBoundaryExp(999999)]);
+  assert(b999.usagePercentage === 99.9 && b999.status === 'WARNING', `999,999/1,000,000 => ${b999.usagePercentage}% (${b999.status})`);
+  const bZeroSpent = budgetUseCase.execute(0, [makeBoundaryExp(500000)]);
+  assert(bZeroSpent.usagePercentage === 100 && bZeroSpent.status === 'EXCEEDED', `500,000/0 => ${bZeroSpent.usagePercentage}% (${bZeroSpent.status})`);
+  const bZeroEmpty = budgetUseCase.execute(0, []);
+  assert(bZeroEmpty.usagePercentage === 0 && bZeroEmpty.status === 'SAFE', `0/0 => ${bZeroEmpty.usagePercentage}% (${bZeroEmpty.status})`);
+
+  // 5. OCR Privacy Gate (BE-04)
+  console.log('\n--- Test 10: Cloud OCR Consent Privacy Gate ---');
+  const ocrSource = new MLKitOCRDataSource();
+  const prevKey = process.env.EXPO_PUBLIC_OCR_SPACE_API_KEY;
+  process.env.EXPO_PUBLIC_OCR_SPACE_API_KEY = 'test_only_dummy_key';
+  let consentBlocked = false;
+  try {
+    // Simulate ReactNative runtime so Tesseract Tier 2 is skipped and Tier 3 privacy gate runs
+    const prevNav = (globalThis as { navigator?: unknown }).navigator;
+    Object.defineProperty(globalThis, 'navigator', { value: { product: 'ReactNative' }, configurable: true });
+    try {
+      await ocrSource.recognizeText('https://example.com/receipt.jpg');
+    } catch (err) {
+      consentBlocked = (err as { code?: string })?.code === 'ocr/cloud-consent-required';
+    } finally {
+      Object.defineProperty(globalThis, 'navigator', { value: prevNav, configurable: true });
+    }
+  } finally {
+    if (prevKey === undefined) delete process.env.EXPO_PUBLIC_OCR_SPACE_API_KEY;
+    else process.env.EXPO_PUBLIC_OCR_SPACE_API_KEY = prevKey;
+  }
+  assert(consentBlocked, 'Chặn gửi ảnh hóa đơn lên Cloud OCR khi chưa có allowCloudOCR=true');
+
   console.log('\n====================================================');
   console.log(`🎉 TEST SUMMARY: ${passed}/${total} assertions passed!`);
   console.log('====================================================');
+  if (passed !== total) process.exitCode = 1;
 }
 
-runTests();
+void runTests();

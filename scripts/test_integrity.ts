@@ -77,6 +77,7 @@ stub(base + 'remote/firestore/PostRemoteDataSource', { PostRemoteDataSource: cla
     sent.push(post.id);
   }
   async likePost(id: string) { reactions.push(auth.currentUser?.uid + '/' + id); }
+  async deletePost(id: string) { publishedPosts.delete(id); }
 } });
 stub(base + 'remote/firestore/ExpenseRemoteDataSource', { ExpenseRemoteDataSource: class {} });
 stub(base + 'remote/firestore/TripRemoteDataSource', { TripRemoteDataSource: class {} });
@@ -281,5 +282,30 @@ test('Cách ly tài khoản và bảo vệ ảnh trong SQLite', async t => {
     assert.deepEqual(sent, [post.id, next.id]);
     assert.deepEqual(copies(), []);
     assert.ok(existsSync(pick));
+  });
+  await t.test('Xóa bài viết chính chủ: dọn bản nháp offline và chặn xóa bài người khác', async () => {
+    network({ isConnected: false });
+    await login('A');
+    writeFileSync(pick, 'photo');
+    const draft = await social().publishPost(input);
+    assert.equal(copies().length, 1);
+    // Đổi sang B không được xóa bài của A
+    await login('B');
+    await assert.rejects(social().deletePost(draft.id), /tác giả/);
+    // A xóa bản nháp chưa đồng bộ -> dọn sạch cả ảnh copy lẫn sync_queue
+    await login('A');
+    await social().deletePost(draft.id);
+    assert.deepEqual(copies(), []);
+    assert.equal((await queue.getPending()).length, 0);
+    // A xóa bài đã đồng bộ khi offline -> xếp lệnh DELETE và không hiện lại khi reload
+    await social().deletePost(post.id);
+    assert.ok(!social().posts.some(p => p.id === post.id));
+    const delItems = await queue.getPending();
+    assert.equal(delItems.length, 1);
+    assert.equal(delItems[0].action, 'DELETE');
+    network({ isConnected: true });
+    await settle();
+    assert.equal((await queue.getPending()).length, 0);
+    assert.ok(!publishedPosts.has(post.id));
   });
 });

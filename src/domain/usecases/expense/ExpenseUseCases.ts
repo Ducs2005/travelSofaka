@@ -1,4 +1,4 @@
-import { IExpenseRepository, OCRScanResult } from '@/domain/repositories/expense_repository';
+import { IExpenseRepository, OCRScanOptions, OCRScanResult } from '@/domain/repositories/expense_repository';
 import { ExpenseItem } from '@/domain/entities/expense';
 
 export class AddExpenseUseCase {
@@ -15,10 +15,10 @@ export class AddExpenseUseCase {
 export class ScanReceiptOCRUseCase {
   constructor(private readonly expenseRepository: IExpenseRepository) {}
 
-  async execute(imageUri: string): Promise<OCRScanResult> {
+  async execute(imageUri: string, base64Data?: string, options?: OCRScanOptions): Promise<OCRScanResult> {
     if (!imageUri) {
       throw new Error('Hình ảnh hóa đơn không hợp lệ.');
     }
-    return this.expenseRepository.scanReceiptOCR(imageUri);
+    return this.expenseRepository.scanReceiptOCR(imageUri, base64Data, options);
   }
 }

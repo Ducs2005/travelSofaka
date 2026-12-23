@@ -53,6 +53,7 @@ export async function initDatabase(db: SQLite.SQLiteDatabase): Promise<void> {
   `);
 
   await removeLegacySampleExpenses(db);
+  await migrateTripsTable(db);
   await migratePostsCache(db);
   const columns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(sync_queue)');
   if (!columns.some(column => column.name === 'owner_uid')) {
@@ -131,6 +132,13 @@ async function preserveLegacyImages(db: SQLite.SQLiteDatabase) {
       // An old cache file may already have vanished. Preserve the original queue entry.
       if (uri) await discardCopy(post.id, uri);
     }
+  }
+}
+
+async function migrateTripsTable(db: SQLite.SQLiteDatabase): Promise<void> {
+  const columns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(trips);');
+  if (!columns.some(column => column.name === 'member_aliases')) {
+    await db.execAsync("ALTER TABLE trips ADD COLUMN member_aliases TEXT NOT NULL DEFAULT '{}';");
   }
 }
 

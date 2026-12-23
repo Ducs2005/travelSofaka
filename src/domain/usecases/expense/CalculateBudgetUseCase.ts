@@ -25,17 +25,34 @@ export class CalculateBudgetUseCase {
   public execute(totalBudget: number, expenses: ExpenseItem[]): BudgetSummary {
     const totalSpent = expenses.reduce((sum, item) => sum + item.amount, 0);
     const remainingBudget = Math.max(0, totalBudget - totalSpent);
-    const usagePercentage = totalBudget > 0 ? (totalSpent / totalBudget) * 100 : 0;
 
     let status: BudgetStatus = 'SAFE';
     let statusColor = '#0D9488'; // Teal 600
+    let usagePercentage = 0;
 
-    if (usagePercentage >= 100) {
-      status = 'EXCEEDED';
-      statusColor = '#FF6B6B'; // Coral 500
-    } else if (usagePercentage >= 80) {
-      status = 'WARNING';
-      statusColor = '#F59E0B'; // Amber 500
+    if (totalBudget <= 0) {
+      if (totalSpent > 0) {
+        status = 'EXCEEDED';
+        statusColor = '#FF6B6B'; // Coral 500
+        usagePercentage = 100;
+      }
+    } else {
+      const rawPercentage = (totalSpent / totalBudget) * 100;
+      const rounded = Number(rawPercentage.toFixed(1));
+
+      if (totalSpent >= totalBudget) {
+        status = 'EXCEEDED';
+        statusColor = '#FF6B6B'; // Coral 500
+        usagePercentage = rounded;
+      } else if (totalSpent * 100 >= totalBudget * 80) {
+        status = 'WARNING';
+        statusColor = '#F59E0B'; // Amber 500
+        usagePercentage = rounded >= 100 ? 99.9 : rounded;
+      } else {
+        status = 'SAFE';
+        statusColor = '#0D9488'; // Teal 600
+        usagePercentage = rounded >= 80 ? 79.9 : rounded;
+      }
     }
 
     // Category breakdown
@@ -65,7 +82,7 @@ export class CalculateBudgetUseCase {
       totalBudget,
       totalSpent,
       remainingBudget,
-      usagePercentage: Number(usagePercentage.toFixed(1)),
+      usagePercentage,
       status,
       statusColor,
       categoryBreakdown,

@@ -40,18 +40,31 @@ export class TripRepositoryImpl implements ITripRepository {
       if (cached.length) return cached;
       throw error;
     }
-    if (trips.length) {
-      await writeTransaction(async tx => {
-        for (const trip of trips) {
-          // Never replace a newer local edit with a late response.
-          if (await tx.getFirstAsync(
-            "SELECT id FROM trips WHERE id = ? UNION SELECT id FROM deleted_items WHERE kind='trips' AND id = ?",
-            [trip.id, trip.id]
-          )) continue;
-          await this.localDataSource.saveTrip({ ...trip, isSynced: true }, tx);
+    const remoteIds = new Set(trips.map(t => t.id));
+    await writeTransaction(async tx => {
+      for (const trip of trips) {
+        // Chỉ giữ nguyên nếu đang chờ đẩy chỉnh sửa cục bộ (is_synced = 0) hoặc đã đánh dấu xóa.
+        if (await tx.getFirstAsync(
+          "SELECT id FROM trips WHERE id = ? AND is_synced = 0 UNION SELECT id FROM deleted_items WHERE kind='trips' AND id = ?",
+          [trip.id, trip.id]
+        )) continue;
+        await this.localDataSource.saveTrip({ ...trip, isSynced: true }, tx);
+      }
+
+      // Dọn các chuyến đã đồng bộ (is_synced = 1) nhưng không còn tồn tại trên máy chủ (đã bị xóa từ thiết bị khác).
+      const localSynced = await tx.getAllAsync<{ id: string }>(
+        `SELECT id FROM trips
+         WHERE is_synced = 1 AND (creator_uid = ? OR EXISTS
+           (SELECT 1 FROM json_each(joined_member_uids) WHERE value = ?))`,
+        [uid, uid]
+      );
+      for (const row of localSynced) {
+        if (!remoteIds.has(row.id)) {
+          await tx.runAsync('DELETE FROM trip_selection WHERE trip_id = ?', [row.id]);
+          await tx.runAsync('DELETE FROM trips WHERE id = ?', [row.id]);
         }
-      });
-    }
+      }
+    });
     return this.getLocalTrips(uid);
   }
 
@@ -65,6 +78,11 @@ export class TripRepositoryImpl implements ITripRepository {
       ...data, id, createdAt: Date.now(), isSynced: false,
       activities: data.activities.map(activity => ({ ...activity, tripId: id })),
     });
+  }
+
+  async findUserByEmail(email: string): Promise<{ uid: string; displayName: string } | null> {
+    if (typeof remote.findUserByEmail !== 'function') return null;
+    return remote.findUserByEmail(email);
   }
 
   async generateAIItinerary(

@@ -1,11 +1,13 @@
 import {
   collection,
+  getDoc,
   getDocs,
   getDocsFromServer,
   addDoc,
   runTransaction,
   writeBatch,
   setDoc,
+  updateDoc,
   doc,
   deleteDoc,
   query,
@@ -76,12 +78,36 @@ export class PostRemoteDataSource {
 
   /** Ghi đè/tạo mới theo id cục bộ — dùng cho Sync Engine đẩy bài viết đã tạo khi offline */
   async upsertPost(post: TravelPost): Promise<void> {
-    const { id, ...rest } = post;
-    await setDoc(
-      doc(this.col, id),
-      { ...rest, isSynced: true, createdAt: Timestamp.fromMillis(post.createdAt) },
-      { merge: true }
-    );
+    const postRef = doc(this.col, post.id);
+    const snap = await getDoc(postRef);
+    const contentPayload: PostPayload = {
+      authorUid: post.authorUid,
+      authorName: post.authorName,
+      authorAvatar: post.authorAvatar,
+      destinationTag: post.destinationTag,
+      caption: post.caption,
+      imageUrl: post.imageUrl,
+    };
+
+    if (!snap.exists()) {
+      await setDoc(postRef, {
+        ...contentPayload,
+        likesCount: 0,
+        commentsCount: 0,
+        createdAt: Timestamp.fromMillis(post.createdAt),
+      });
+      return;
+    }
+
+    // Bài đã tồn tại từ lần thử trước: chỉ cập nhật nội dung, tuyệt đối không chạm vào
+    // authorUid / likesCount / commentsCount / lastCommentId để tuân thủ Firestore Rules.
+    await updateDoc(postRef, {
+      authorName: contentPayload.authorName,
+      authorAvatar: contentPayload.authorAvatar,
+      destinationTag: contentPayload.destinationTag,
+      caption: contentPayload.caption,
+      imageUrl: contentPayload.imageUrl,
+    });
   }
 
   private async setLike(postId: string, liked: boolean, uid = auth.currentUser?.uid): Promise<void> {

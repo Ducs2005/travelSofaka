@@ -176,12 +176,20 @@ export class SyncEngine implements ISyncEngine {
           await this.pushPost(item, payload as QueuedPost, current);
           return;
         case 'trips':
-          if (item.action === 'DELETE') return await this.tripRemote.deleteTrip(payload.id, payload.creatorUid);
+          if (item.action === 'DELETE') {
+            await this.tripRemote.deleteTrip(payload.id, payload.creatorUid);
+            await this.clearDeletedMarker('trips', payload.id);
+            return;
+          }
           await this.tripRemote.upsertTrip(payload);
           await this.markRowSynced('trips', item.id, payload.id);
           return;
         case 'expenses':
-          if (item.action === 'DELETE') return await this.expenseRemote.deleteExpense(payload.id, payload.tripId);
+          if (item.action === 'DELETE') {
+            await this.expenseRemote.deleteExpense(payload.id, payload.tripId);
+            await this.clearDeletedMarker('expenses', payload.id);
+            return;
+          }
           await this.expenseRemote.upsertExpense(payload);
           await this.markRowSynced('expenses', item.id, payload.id);
           return;
@@ -198,6 +206,7 @@ export class SyncEngine implements ISyncEngine {
     if (item.action === 'DELETE') {
       await this.postRemote.deletePost(post.id);
       await this.postLocal.deletePost(post.id);
+      await this.clearDeletedMarker('posts', post.id);
       return;
     }
 
@@ -217,6 +226,12 @@ export class SyncEngine implements ISyncEngine {
     await this.postRemote.upsertPost({ ...remotePost, imageUrl, isSynced: true });
     await this.postLocal.markSynced(post.id, imageUrl, item.id);
     if (preserved) await discardCopy(post.id, localImageUri);
+  }
+
+  private async clearDeletedMarker(kind: 'trips' | 'expenses' | 'posts', id?: string): Promise<void> {
+    if (!id) return;
+    const db = await getDatabase();
+    await db.runAsync('DELETE FROM deleted_items WHERE kind = ? AND id = ?', [kind, id]).catch(() => undefined);
   }
 
   private async markRowSynced(

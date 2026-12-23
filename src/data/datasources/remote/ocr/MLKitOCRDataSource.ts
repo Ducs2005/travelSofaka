@@ -1,3 +1,5 @@
+import type { OCRScanOptions, OCRSource } from '@/domain/repositories/expense_repository';
+
 export interface MLKitTextBlock {
   text: string;
   lines: Array<{ text: string }>;
@@ -7,12 +9,14 @@ export interface MLKitRecognitionResult {
   text: string;
   blocks: MLKitTextBlock[];
   imageUri?: string;
+  ocrSource?: OCRSource;
 }
 
 export interface IOCRDataSource {
   recognizeText(
     imageUri: string,
-    base64Data?: string
+    base64Data?: string,
+    options?: OCRScanOptions
   ): Promise<MLKitRecognitionResult>;
 }
 
@@ -69,17 +73,10 @@ Ngày: 24/10/2026
 TỔNG THANH TOÁN: 104,000 VND`,
   };
 
-  // Redundant free API keys for OCR.space Engine 2
-  private static readonly CLOUD_OCR_KEYS = [
-    'K88894178888957',
-    'K81682361188957',
-    'K89694468588957',
-    'helloworld',
-  ];
-
   public async recognizeText(
     imageUri: string,
-    base64Data?: string
+    base64Data?: string,
+    options?: OCRScanOptions
   ): Promise<MLKitRecognitionResult> {
     const isSamplePreset = imageUri && imageUri.startsWith('sample:');
 
@@ -94,6 +91,7 @@ TỔNG THANH TOÁN: 104,000 VND`,
         text,
         blocks: [{ text, lines }],
         imageUri,
+        ocrSource: 'sample',
       };
     }
 
@@ -105,161 +103,161 @@ TỔNG THANH TOÁN: 104,000 VND`,
         text,
         blocks: [{ text, lines }],
         imageUri,
+        ocrSource: 'sample',
       };
     }
 
     // CASE C: REAL IMAGE FROM CAMERA OR GALLERY
-    let recognizedText = '';
-
-    // Tier 1: Try Native Google ML Kit On-device Text Recognition
+    // Tier 1: Native Google ML Kit On-device Text Recognition (riêng tư, chạy hoàn toàn trên máy)
     try {
       const mlkitModule = await this.tryLoadNativeMLKit();
       if (mlkitModule && typeof mlkitModule.recognize === 'function') {
         const nativeResult = await mlkitModule.recognize(imageUri);
         if (nativeResult && nativeResult.text && nativeResult.text.trim().length > 3) {
-          recognizedText = nativeResult.text.trim();
+          const recognizedText = nativeResult.text.trim();
           const lines = recognizedText.split('\n').map((l: string) => ({ text: l }));
           return {
             text: recognizedText,
             blocks: nativeResult.blocks || [{ text: recognizedText, lines }],
             imageUri,
+            ocrSource: 'mlkit',
           };
         }
       }
     } catch {
-      // Native module not linked in current JS environment (e.g. Expo Go), proceed to Tier 2
+      // Native module không khả dụng (ví dụ Expo Go), chuyển sang tầng kế tiếp
     }
 
-    // Tier 2: Cloud AI Vision OCR Engine (OCR.space Engine 2)
-    if (base64Data || imageUri) {
+    // Tier 2: Client-side Tesseract.js (chỉ chạy trên Web/Node, tránh treo Web Worker trên Hermes RN)
+    const isReactNativeRuntime =
+      typeof navigator !== 'undefined' && navigator.product === 'ReactNative';
+    if (!isReactNativeRuntime) {
       try {
-        const cloudResult = await this.recognizeWithCloudVision(base64Data, imageUri);
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const Tesseract = require('tesseract.js');
+        if (Tesseract && typeof Tesseract.recognize === 'function') {
+          const imageSource = base64Data
+            ? base64Data.startsWith('data:')
+              ? base64Data
+              : `data:image/jpeg;base64,${base64Data}`
+            : imageUri;
+
+          const result = await Tesseract.recognize(imageSource, 'eng');
+          if (result && result.data && result.data.text && result.data.text.trim().length > 3) {
+            const recognizedText = result.data.text.trim();
+            const lines = recognizedText.split('\n').map((l: string) => ({ text: l }));
+            return {
+              text: recognizedText,
+              blocks: [{ text: recognizedText, lines }],
+              imageUri,
+              ocrSource: 'tesseract',
+            };
+          }
+        }
+      } catch {
+        // Tiếp tục kiểm tra Cloud OCR nếu được cấu hình và người dùng đồng ý
+      }
+    }
+
+    // Tier 3: Cloud OCR.space Engine 2 (chỉ dùng key cấu hình qua .env và BẮT BUỘC có allowCloudOCR = true)
+    const apiKey = process.env.EXPO_PUBLIC_OCR_SPACE_API_KEY?.trim();
+    const isHttpUrl = Boolean(imageUri && (imageUri.startsWith('http://') || imageUri.startsWith('https://')));
+    if (apiKey && (base64Data || isHttpUrl)) {
+      if (options?.allowCloudOCR !== true) {
+        throw Object.assign(
+          new Error('Cần xác nhận trước khi gửi ảnh hóa đơn qua dịch vụ OCR trực tuyến.'),
+          { code: 'ocr/cloud-consent-required' }
+        );
+      }
+      try {
+        const cloudResult = await this.recognizeWithCloudVision(apiKey, base64Data, imageUri);
         if (cloudResult && cloudResult.trim().length > 3) {
-          recognizedText = cloudResult.trim();
+          const recognizedText = cloudResult.trim();
           const lines = recognizedText.split('\n').map((l) => ({ text: l }));
           return {
             text: recognizedText,
             blocks: [{ text: recognizedText, lines }],
             imageUri,
+            ocrSource: 'cloud',
           };
         }
       } catch {
-        // Cloud Vision had an issue (offline or network error), proceed to Tier 3
+        // Cloud Vision thất bại (mất mạng hoặc quá tải)
       }
     }
 
-    // Tier 3: Client-side Tesseract.js (if available in Node/Web test environments)
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const Tesseract = require('tesseract.js');
-      if (Tesseract && typeof Tesseract.recognize === 'function') {
-        const imageSource = base64Data
-          ? base64Data.startsWith('data:')
-            ? base64Data
-            : `data:image/jpeg;base64,${base64Data}`
-          : imageUri;
-
-        const result = await Tesseract.recognize(imageSource, 'eng');
-        if (result && result.data && result.data.text && result.data.text.trim().length > 3) {
-          recognizedText = result.data.text.trim();
-          const lines = recognizedText.split('\n').map((l: string) => ({ text: l }));
-          return {
-            text: recognizedText,
-            blocks: [{ text: recognizedText, lines }],
-            imageUri,
-          };
-        }
-      }
-    } catch {
-      // Continue
-    }
-
-    // Tier 4: Fallback for real photos when completely offline or unreadable
-    // Return a clean blank receipt draft so the user can easily fill in manually
-    const fallbackText = recognizedText || '';
-
+    // Tier 4: Không có bộ OCR khả dụng hoặc không đọc được văn bản
     return {
-      text: fallbackText,
-      blocks: [{ text: fallbackText, lines: fallbackText.split('\n').map((l) => ({ text: l })) }],
+      text: '',
+      blocks: [{ text: '', lines: [{ text: '' }] }],
       imageUri,
+      ocrSource: 'none',
     };
   }
 
   /**
    * Performs AI Cloud Text Recognition using OCR.space Engine 2.
-   * Engine 2 is optimized for reading receipts, table structures, numbers, and Vietnamese characters.
+   * Chỉ sử dụng EXPO_PUBLIC_OCR_SPACE_API_KEY do người dùng tự cấu hình trong .env.
    */
   private async recognizeWithCloudVision(
+    apiKey: string,
     base64Data?: string,
     imageUri?: string
   ): Promise<string | null> {
     let base64Payload = base64Data;
 
-    // Format base64 if raw data was provided
     if (base64Payload && !base64Payload.startsWith('data:')) {
       base64Payload = `data:image/jpeg;base64,${base64Payload}`;
     }
 
-    // If no base64 provided but imageUri is an HTTP URL, pass url parameter
     const isHttpUrl = imageUri && (imageUri.startsWith('http://') || imageUri.startsWith('https://'));
 
     if (!base64Payload && !isHttpUrl) {
       return null;
     }
 
-    const customKey = process.env.EXPO_PUBLIC_OCR_SPACE_API_KEY;
-    const keysToTry = customKey
-      ? [customKey, ...MLKitOCRDataSource.CLOUD_OCR_KEYS]
-      : MLKitOCRDataSource.CLOUD_OCR_KEYS;
+    const formData = new FormData();
+    formData.append('apikey', apiKey);
+    formData.append('OCREngine', '2');
+    formData.append('scale', 'true');
+    formData.append('detectOrientation', 'true');
 
-    for (const apiKey of keysToTry) {
-      try {
-        const formData = new FormData();
-        formData.append('apikey', apiKey);
-        formData.append('OCREngine', '2');
-        formData.append('scale', 'true');
-        formData.append('detectOrientation', 'true');
-
-        if (base64Payload) {
-          formData.append('base64Image', base64Payload);
-        } else if (isHttpUrl && imageUri) {
-          formData.append('url', imageUri);
-        }
-
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 12000);
-
-        const response = await fetch('https://api.ocr.space/parse/image', {
-          method: 'POST',
-          body: formData,
-          signal: controller.signal,
-        });
-
-        clearTimeout(timeoutId);
-
-        if (!response.ok) {
-          continue;
-        }
-
-        const json = await response.json();
-        if (
-          json &&
-          json.ParsedResults &&
-          json.ParsedResults.length > 0 &&
-          json.ParsedResults[0].ParsedText
-        ) {
-          const text = json.ParsedResults[0].ParsedText.trim();
-          if (text.length > 3) {
-            return text;
-          }
-        }
-      } catch {
-        // Try next key if network error or rate limit
-        continue;
-      }
+    if (base64Payload) {
+      formData.append('base64Image', base64Payload);
+    } else if (isHttpUrl && imageUri) {
+      formData.append('url', imageUri);
     }
 
-    return null;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 12000);
+
+    try {
+      const response = await fetch('https://api.ocr.space/parse/image', {
+        method: 'POST',
+        body: formData,
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        return null;
+      }
+
+      const json = await response.json();
+      if (
+        json &&
+        json.ParsedResults &&
+        json.ParsedResults.length > 0 &&
+        json.ParsedResults[0].ParsedText
+      ) {
+        const text = json.ParsedResults[0].ParsedText.trim();
+        if (text.length > 3) {
+          return text;
+        }
+      }
+      return null;
+    } finally {
+      clearTimeout(timeoutId);
+    }
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

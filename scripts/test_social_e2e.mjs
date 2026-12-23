@@ -107,15 +107,24 @@ const list = await listRes.json();
 const found = (list.documents ?? []).some((d) => d.name.endsWith(postId));
 check(listRes.status === 200 && found, `Đọc feed thấy bài vừa tạo (${listRes.status}, ${(list.documents ?? []).length} bài)`);
 
-// ---------- 5. Thả tim (increment) ----------
+// ---------- 5. Thả tim nguyên tử (likes/{uid} + increment likesCount) ----------
+const postDocPath = `projects/${PROJECT}/databases/(default)/documents/posts/${postId}`;
+const likeDocPath = `${postDocPath}/likes/${uid}`;
 const likeRes = await fetch(`${BASE}:commit`, {
   method: 'POST',
   headers: auth,
   body: JSON.stringify({
     writes: [
       {
+        update: {
+          name: likeDocPath,
+          fields: { createdAt: { timestampValue: new Date().toISOString() } },
+        },
+        currentDocument: { exists: false },
+      },
+      {
         transform: {
-          document: `projects/${PROJECT}/databases/(default)/documents/posts/${postId}`,
+          document: postDocPath,
           fieldTransforms: [{ fieldPath: 'likesCount', increment: { integerValue: '1' } }],
         },
       },
@@ -123,40 +132,43 @@ const likeRes = await fetch(`${BASE}:commit`, {
   }),
 });
 const likeBody = await likeRes.json();
-check(likeRes.status === 200, `Thả tim - increment likesCount (${likeRes.status})`, likeRes.status === 200 ? '' : JSON.stringify(likeBody).slice(0, 200));
+check(likeRes.status === 200, `Thả tim nguyên tử (likes/{uid} + likesCount) (${likeRes.status})`, likeRes.status === 200 ? '' : JSON.stringify(likeBody).slice(0, 200));
 
-// ---------- 6. Bình luận ----------
-const commentId = `e2e_comment_${Date.now()}`;
-const commentRes = await fetch(`${BASE}/posts/${postId}/comments/${commentId}`, {
-  method: 'PATCH',
-  headers: auth,
-  body: JSON.stringify({
-    fields: {
-      authorUid: { stringValue: uid },
-      authorName: { stringValue: 'E2E Test' },
-      authorAvatar: { stringValue: 'https://res.cloudinary.com/demo/image/upload/sample.jpg' },
-      body: { stringValue: 'Bình luận kiểm thử' },
-      createdAt: { timestampValue: new Date().toISOString() },
-    },
-  }),
-});
-const bumpRes = await fetch(`${BASE}:commit`, {
+// ---------- 6. Bình luận nguyên tử (comments/{id} + commentsCount + lastCommentId) ----------
+const commentId = Array.from({ length: 20 }, () => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 62)]).join('');
+const commentDocPath = `${postDocPath}/comments/${commentId}`;
+const commentBatchRes = await fetch(`${BASE}:commit`, {
   method: 'POST',
   headers: auth,
   body: JSON.stringify({
     writes: [
       {
-        transform: {
-          document: `projects/${PROJECT}/databases/(default)/documents/posts/${postId}`,
-          fieldTransforms: [{ fieldPath: 'commentsCount', increment: { integerValue: '1' } }],
+        update: {
+          name: commentDocPath,
+          fields: {
+            authorUid: { stringValue: uid },
+            authorName: { stringValue: 'E2E Test' },
+            authorAvatar: { stringValue: 'https://res.cloudinary.com/demo/image/upload/sample.jpg' },
+            body: { stringValue: 'Bình luận kiểm thử' },
+            createdAt: { timestampValue: new Date().toISOString() },
+          },
         },
+        currentDocument: { exists: false },
+      },
+      {
+        update: {
+          name: postDocPath,
+          fields: { lastCommentId: { stringValue: commentId } },
+        },
+        updateMask: { fieldPaths: ['lastCommentId'] },
+        updateTransforms: [{ fieldPath: 'commentsCount', increment: { integerValue: '1' } }],
       },
     ],
   }),
 });
-check(commentRes.status === 200 && bumpRes.status === 200, `Bình luận + tăng commentsCount (${commentRes.status}/${bumpRes.status})`);
+check(commentBatchRes.status === 200, `Bình luận nguyên tử + tăng commentsCount (${commentBatchRes.status})`);
 
-// ---------- 7. Rule phải CHẶN mạo danh tác giả ----------
+// ---------- 7. Rule phải CHẶN mạo danh tác giả và tạo expense ngoài chuyến ----------
 const spoofRes = await fetch(`${BASE}/posts/e2e_spoof_${Date.now()}`, {
   method: 'PATCH',
   headers: auth,
@@ -176,7 +188,38 @@ const spoofRes = await fetch(`${BASE}/posts/e2e_spoof_${Date.now()}`, {
 });
 check(spoofRes.status === 403, `Rules chặn mạo danh authorUid (nhận ${spoofRes.status}, cần 403)`);
 
+const unauthorizedExpenseRes = await fetch(`${BASE}/expenses/e2e_unauth_${Date.now()}`, {
+  method: 'PATCH',
+  headers: auth,
+  body: JSON.stringify({
+    fields: {
+      tripId: { stringValue: 'trip_nonexistent_or_other_owner' },
+      merchantName: { stringValue: 'Spoof' },
+      date: { stringValue: '23/12/2026' },
+      amount: { integerValue: '10000' },
+      category: { stringValue: 'FOOD' },
+      isFromOCR: { booleanValue: false },
+    },
+  }),
+});
+check(unauthorizedExpenseRes.status === 403, `Rules chặn tạo expense ngoài chuyến (nhận ${unauthorizedExpenseRes.status}, cần 403)`);
+
 // ---------- 8. Dọn dẹp ----------
+await fetch(`${BASE}:commit`, {
+  method: 'POST',
+  headers: auth,
+  body: JSON.stringify({
+    writes: [
+      { delete: likeDocPath },
+      {
+        transform: {
+          document: postDocPath,
+          fieldTransforms: [{ fieldPath: 'likesCount', increment: { integerValue: '-1' } }],
+        },
+      },
+    ],
+  }),
+});
 const delComment = await fetch(`${BASE}/posts/${postId}/comments/${commentId}`, { method: 'DELETE', headers: auth });
 const delPost = await fetch(`${BASE}/posts/${postId}`, { method: 'DELETE', headers: auth });
 check(delComment.status === 200 && delPost.status === 200, `Dọn dẹp document test (${delComment.status}/${delPost.status})`);

@@ -47,10 +47,19 @@ export class PostRepositoryImpl implements IPostRepository {
       return this.localDataSource.withPendingLikes(cached, uid);
     }
     if (!isCurrent()) return [];
-    await this.localDataSource.saveFeedPosts(remotePosts, isCurrent);
+    const deletedIds = new Set(await this.deletedPostIds());
+    const visibleRemote = remotePosts.filter(post => !deletedIds.has(post.id));
+    await this.localDataSource.saveFeedPosts(visibleRemote, isCurrent);
     const cached = await this.localDataSource.getCachedPosts(uid);
     if (!isCurrent()) return [];
-    return this.localDataSource.withPendingLikes(mergeFeedPosts(cached, remotePosts), uid);
+    return this.localDataSource.withPendingLikes(mergeFeedPosts(cached, visibleRemote), uid);
+  }
+
+  private async deletedPostIds(): Promise<string[]> {
+    const { getDatabase } = await import('../datasources/local/sqlite/database');
+    const db = await getDatabase();
+    const rows = await db.getAllAsync<{ id: string }>("SELECT id FROM deleted_items WHERE kind='posts'");
+    return rows.map(row => row.id);
   }
 
   async createPost(input: CreatePostInput): Promise<TravelPost> {
@@ -84,6 +93,41 @@ export class PostRepositoryImpl implements IPostRepository {
       throw error;
     }
     return post;
+  }
+
+  async deletePost(postId: string): Promise<void> {
+    const uid = this.syncQueue.currentUid();
+    if (!uid) throw Error('Hãy đăng nhập lại.');
+    let localCopyToDiscard: string | undefined;
+
+    await writeTransaction(async tx => {
+      const row = await tx.getFirstAsync<{ author_uid: string; is_synced: number; image_url: string }>(
+        'SELECT author_uid, is_synced, image_url FROM posts_cache WHERE id = ?',
+        [postId]
+      );
+      if (!row) throw Error('Bài viết không còn tồn tại.');
+      if (row.author_uid !== uid) throw Error('Chỉ tác giả mới được xóa bài viết này.');
+
+      await tx.runAsync('DELETE FROM posts_cache WHERE id = ?', [postId]);
+      await tx.runAsync('DELETE FROM post_likes WHERE post_id = ?', [postId]);
+      await tx.runAsync(
+        "DELETE FROM sync_queue WHERE owner_uid = ? AND table_name = 'posts' AND json_extract(payload_json, '$.id') = ?",
+        [uid, postId]
+      );
+
+      if (row.is_synced === 0) {
+        // Bài chưa từng lên server: dọn sạch bản sao ảnh cục bộ, không cần gửi lệnh DELETE.
+        localCopyToDiscard = row.image_url;
+        return;
+      }
+
+      await tx.runAsync("INSERT OR IGNORE INTO deleted_items VALUES ('posts', ?)", [postId]);
+      await this.syncQueue.enqueue('posts', 'DELETE', { id: postId, authorUid: uid }, tx, uid);
+    });
+
+    if (localCopyToDiscard) {
+      await discardCopy(postId, localCopyToDiscard);
+    }
   }
 
   async likePost(postId: string): Promise<void> {
