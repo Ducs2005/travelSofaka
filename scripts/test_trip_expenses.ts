@@ -9,7 +9,7 @@ import type { ExpenseItem } from '../src/domain/entities/expense';
 import type { TripPlan } from '../src/domain/entities/trip';
 import type { UserProfile } from '../src/domain/entities/user';
 import { useAuthStore } from '../src/presentation/stores/authStore';
-import { filterDestinations } from '../src/presentation/screens/explore/destinations';
+import { searchPlaces } from '../src/presentation/screens/explore/destinations';
 import { appendDestination, plannerDraft } from '../src/presentation/screens/planner/plannerDraft';
 import { drainSyncQueue } from '../src/data/datasources/sync/drainSyncQueue';
 import { tripStatus } from '../src/domain/usecases/trip/tripDates';
@@ -275,7 +275,7 @@ test('Trip and receipt lifecycle on disk', async t => {
     assert.equal(expenses().totalSpent, 186000);
   });
   await t.test('Explore adds a destination to A only once without losing its expenses', async () => {
-    const place = filterDestinations('da nang', 'Beaches')[0];
+    const place = searchPlaces('da nang')[0];
     const update = appendDestination(trips().activeTrip!, place.title)!;
     assert.equal(plannerDraft({}, trips().activeTrip).editId, a);
     await trips().savePlan(update, a);
@@ -288,7 +288,7 @@ test('Trip and receipt lifecycle on disk', async t => {
     assert.equal(expenses().totalSpent, 186000);
   });
   await t.test('Explore draft survives AI failure, retry creates a separate trip', async () => {
-    const place = filterDestinations('hoi an', 'Heritage')[0];
+    const place = searchPlaces('hoi an')[0];
     const form = plannerDraft({ destinationTitle: place.title }, trips().activeTrip);
     assert.equal(form.editId, undefined);
     assert.equal(form.destination, place.title);

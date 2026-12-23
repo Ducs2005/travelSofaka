@@ -1,5 +1,6 @@
-import React from 'react';
-import { View, Text, StyleSheet, Image, TouchableOpacity, Alert } from 'react-native';
+import { DaNangGuide, DaNangTravelInfo } from './DaNangGuide';
+import React, { useRef } from 'react';
+import { ScrollView, View, Text, StyleSheet, Image, TouchableOpacity, Alert } from 'react-native';
 import { palette, typography, radii, spacing, shadows } from '@/core/theme';
 import { Badge, Button, Card } from '@/presentation/components/common';
 import { useAppNavigation } from '@/presentation/navigation/NavigationContext';
@@ -12,6 +13,8 @@ import { useSocialStore } from '@/presentation/stores/socialStore';
 import { appendDestination } from '../planner/plannerDraft';
 
 export const DestinationDetailsScreen: React.FC = () => {
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const guideTop = useRef(0);
   const { params, goBack, navigate } = useAppNavigation();
   const { activeTrip, savePlan, isLoading } = useTripStore();
 
@@ -22,6 +25,7 @@ export const DestinationDetailsScreen: React.FC = () => {
     <Card><Text>Không tìm thấy địa điểm.</Text><Button title="Quay lại" onPress={goBack} /></Card>
   );
   const place = 'dailyBudget' in destination ? destination : undefined;
+  const isDaNang = place?.id === 'dest_1';
   const title = place?.name ?? destination.title;
   const { image } = destination;
   const related = posts.filter(post => resolvePlace({ title: post.destinationTag })?.id === destination.id);
@@ -41,7 +45,7 @@ export const DestinationDetailsScreen: React.FC = () => {
   };
 
   return (
-    <View style={styles.container}>
+    <ScrollView ref={scroll} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
       <View style={styles.scroll}>
         {/* Top Hero Image */}
         <View style={styles.heroWrapper}>
@@ -55,15 +59,20 @@ export const DestinationDetailsScreen: React.FC = () => {
             <SavePlace place={destination} />
           </View>
 
-          {/* Hero Content */}
-          <View style={styles.heroOverlay}>
+          {!isDaNang && <View style={styles.heroOverlay}>
             {place && <Badge label={place.regionVi.toUpperCase()} variant="coral" style={{ marginBottom: 4 }} />}
             <Text style={styles.heroTitle}>{title}</Text>
             {place && <Text style={styles.heroSubtitle}>{place.subtitle}</Text>}
-          </View>
+          </View>}
         </View>
 
-        {place && (
+        {isDaNang && place && (
+          <View onLayout={event => { guideTop.current = event.nativeEvent.layout.y; }}>
+            <DaNangGuide budget={place.dailyBudget}
+              onPageChange={offset => scroll.current?.scrollTo({ y: guideTop.current + offset })} />
+          </View>
+        )}
+        {place && !isDaNang && (
           <>
             {/* Info Grid */}
             <View style={styles.infoGrid}>
@@ -124,13 +133,14 @@ export const DestinationDetailsScreen: React.FC = () => {
           onPress={() => navigate('TRIP_PLANNER', { destinationTitle: title })}
         />
       </View>
-    </View>
+      {isDaNang && <DaNangTravelInfo />}
+    </ScrollView>
   );
 };
 
 const styles = StyleSheet.create({
   container: {
-    flex: 1,
+    padding: spacing.base,
     backgroundColor: palette.slate[50],
   },
   scroll: {

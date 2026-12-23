@@ -2,7 +2,7 @@ import { destinationLabel } from '../explore/destinations';
 import { displayError, displayDate } from '@/core/utils/display';
 import { PostLocalDataSource } from '@/data/datasources/local/sqlite/PostLocalDataSource';
 import type { TravelPost } from '@/domain/entities/post';
-import { defaultFilters, usePlaceStore } from '@/presentation/stores/placeStore';
+import { usePlaceStore } from '@/presentation/stores/placeStore';
 import { LibraryStatus, PlaceCard } from '../explore/PlaceCard';
 import * as ImagePicker from 'expo-image-picker';
 import { createPostImageStorage } from '@/data/datasources/remote/storage/PostImageStorage';
@@ -364,7 +364,7 @@ export const ProfileScreen: React.FC = () => {
               title="Khám phá ngay"
               variant="primary"
               size="sm"
-              onPress={() => { usePlaceStore.getState().filter(defaultFilters); navigate('EXPLORE'); }}
+              onPress={() => { usePlaceStore.getState().setQuery(''); navigate('EXPLORE'); }}
               style={{ marginTop: spacing.base }}
             />
           </Card>

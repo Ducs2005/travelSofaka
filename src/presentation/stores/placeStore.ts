@@ -1,10 +1,8 @@
 import { create } from 'zustand';
 import { listPlaces, writePlace, type LibraryEntry } from '@/data/datasources/local/sqlite/PlaceLibrary';
 import { useAuthStore } from './authStore';
-import type { Category, Place } from '../screens/explore/destinations';
+import type { Place } from '../screens/explore/destinations';
 
-export const defaultFilters = { query: '', category: 'All' as Category, savedOnly: false, cheapest: false };
-type Filters = typeof defaultFilters;
 type ProfileTab = 'posts' | 'saved' | 'history';
 interface PlaceState {
   uid?: string;
@@ -12,10 +10,10 @@ interface PlaceState {
   loading: boolean;
   pending: string[];
   error: string;
-  filters: Filters;
+  query: string;
   tab: ProfileTab;
   setTab(tab: ProfileTab): void;
-  filter(changes: Partial<Filters>): void;
+  setQuery(query: string): void;
   restore(): Promise<void>;
   toggle(place: Place): Promise<boolean>;
   review(place: Place, stars: number, note: string): Promise<boolean>;
@@ -46,13 +44,13 @@ export const usePlaceStore = create<PlaceState>((set, get) => {
   }
 
   return {
-    entries: [], loading: false, pending: [], error: '', filters: defaultFilters, tab: 'posts',
+    entries: [], loading: false, pending: [], error: '', query: '', tab: 'posts',
     setTab: tab => set({ tab }),
-    filter: changes => set({ filters: { ...get().filters, ...changes } }),
+    setQuery: query => set({ query }),
     restore: async () => {
       const uid = useAuthStore.getState().user?.uid;
       const token = ++session;
-      set({ uid, entries: [], pending: [], loading: !!uid, error: '', filters: defaultFilters, tab: 'posts' });
+      set({ uid, entries: [], pending: [], loading: !!uid, error: '', query: '', tab: 'posts' });
       if (!uid) return;
       try {
         const entries = await listPlaces(uid);

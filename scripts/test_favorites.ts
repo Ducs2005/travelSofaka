@@ -63,7 +63,7 @@ test('Thư viện cá nhân trên SQLite', async t => {
     assert.equal(library().entries.length, 1);
   });
   await t.test('Đổi tài khoản khi thao tác chưa xong không rò dữ liệu hay bộ lọc', async () => {
-    library().filter({ savedOnly: true, query: 'Biển' });
+    library().setQuery('Biển');
     library().setTab('saved');
     const late = library().toggle(resolvePlace({ title: 'Mũi Né' })!);
     switchTo('B');
@@ -72,7 +72,7 @@ test('Thư viện cá nhân trên SQLite', async t => {
     await settle();
     assert.equal(library().entries.length, 0);
     assert.equal(library().tab, 'posts');
-    assert.equal(library().filters.query, '');
+    assert.equal(library().query, '');
     await library().toggle(danang);
     await library().review(danang, 3, 'B');
     switchTo('A');

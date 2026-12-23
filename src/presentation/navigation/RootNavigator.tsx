@@ -141,6 +141,7 @@ export const RootNavigator: React.FC = () => {
   // Screens with full-screen custom layout (like Receipt Scanner) don't need outer scroll padding
   const isFullScreenCustom = currentScreen === 'RECEIPT_SCANNER';
   const hasOwnScroll =
+    currentScreen === 'DESTINATION_DETAILS' ||
     currentScreen === 'HOME' ||
     currentScreen === 'TRIP_DETAILS' ||
     currentScreen === 'OCR_REVIEW';

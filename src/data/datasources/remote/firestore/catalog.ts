@@ -12,7 +12,8 @@ export function watchCatalog() {
     stop = onSnapshot(collection(db, 'destinations'), snapshot => {
       if (snapshot.metadata.fromCache && snapshot.empty) return;
       applyCatalog(snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id } as CatalogPlace & { hidden: boolean })));
-      usePlaceStore.setState(state => ({ filters: { ...state.filters } }));
+      // Notify subscribers after updating the shared catalog in place.
+      usePlaceStore.setState({});
     }, () => { /* Keep the bundled or last known catalog when offline or before rules deploy. */ });
   });
   return () => { unsubscribe(); stop?.(); };
