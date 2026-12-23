@@ -4,7 +4,7 @@ import { Card } from '@/presentation/components/common';
 import { HeartIcon, StarIcon } from '@/presentation/components/common/MonochromeIcons';
 import { useAppNavigation } from '@/presentation/navigation/NavigationContext';
 import { usePlaceStore } from '@/presentation/stores/placeStore';
-import { resolvePlace, type Place } from './destinations';
+import { resolvePlace, type CatalogPlace, type Place } from './destinations';
 
 export function LibraryStatus() {
   const { error, loading, restore } = usePlaceStore();
@@ -40,7 +40,7 @@ export function SavePlace({ place }: { place: Place }) {
 
 export function PlaceCard({ item }: { item: Place }) {
   const { navigate } = useAppNavigation();
-  const place = resolvePlace(item) ?? item;
+  const place = (resolvePlace(item) ?? item) as Place | CatalogPlace;
   const [failed, setFailed] = useState(false);
   const stars = usePlaceStore(state => state.entries.find(e => e.id === place.id)?.stars);
   return (

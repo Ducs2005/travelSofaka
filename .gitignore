@@ -26,3 +26,6 @@ web-build/
 
 # Báo cáo dạng .docx (sinh ra từ .md, không commit)
 docs/report/*.docx
+
+# Firebase Emulator Suite
+*-debug.log

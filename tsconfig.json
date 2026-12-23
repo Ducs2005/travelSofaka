@@ -21,6 +21,7 @@
       ]
     }
   },
+  "exclude": ["admin", "node_modules"],
   "include": [
     "**/*.ts",
     "**/*.tsx"

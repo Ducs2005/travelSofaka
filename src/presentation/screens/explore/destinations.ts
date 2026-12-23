@@ -1,4 +1,4 @@
-export const destinations = [
+export const bundledDestinations = [
   {
     id: 'dest_1', name: 'Đà Nẵng', dailyBudget: 850000,
     category: 'Beaches',
@@ -81,7 +81,25 @@ export const labels: Record<Category, string> = {
 };
 
 export type Place = { id: string; title: string; image: string };
-export type CatalogPlace = (typeof destinations)[number];
+export type CatalogPlace = {
+  id: string; name: string; dailyBudget: number; category: Exclude<Category, 'All'>;
+  regionVi: string; title: string; subtitle: string; region: string; duration: string;
+  about: string; image: string;
+};
+export const destinations: CatalogPlace[] = [...bundledDestinations];
+
+export function mergeCatalog(overrides: (CatalogPlace & { hidden: boolean })[]) {
+  const entries = new Map<string, CatalogPlace & { hidden: boolean }>(
+    bundledDestinations.map(item => [item.id, { ...item, hidden: false }])
+  );
+  for (const item of overrides) entries.set(item.id, item);
+  return [...entries.values()];
+}
+
+export function applyCatalog(overrides: (CatalogPlace & { hidden: boolean })[]) {
+  const visible = mergeCatalog(overrides).filter(item => !item.hidden);
+  destinations.splice(0, destinations.length, ...visible);
+}
 
 export function resolvePlace(params: Partial<Place>): Place | CatalogPlace | undefined {
   const title = params.title?.replace(/^📍\s*/, '').trim() ?? '';
