@@ -65,6 +65,8 @@ stub(base + 'remote/ai/gemini_itinerary', {
 stub(base + 'remote/ocr/MLKitOCRDataSource', {
   MLKitOCRDataSource: class { async recognizeText() { return { text: 'Cafe\nTotal: 185000 VND' }; } },
 });
+const { getDatabase, initDatabase } = require(base + 'local/sqlite/database') as
+  typeof import('../src/data/datasources/local/sqlite/database');
 const { useTripStore } = require('../src/presentation/stores/tripStore') as
   typeof import('../src/presentation/stores/tripStore');
 const { useExpenseStore } = require('../src/presentation/stores/expenseStore') as
@@ -161,6 +163,38 @@ test('Trip and receipt lifecycle on disk', async t => {
     assert.equal(expenses().expenses.length, 1);
     assert.equal(expenses().remainingBudget, 815000);
     assert.equal(trips().activeTrip?.spentTotal, 185000);
+  });
+  await t.test('upgrading removes legacy samples and preserves real A/B totals', async () => {
+    const receiptId = expenses().expenses[0].id;
+    const insert = db.prepare(`INSERT INTO expenses SELECT ?, ?, merchant_name, date, ?,
+      category, is_from_ocr, receipt_image_url, split_member_uids, 0, created_at
+      FROM expenses WHERE id = ?`);
+    insert.run('exp_01', a, 185000, receiptId);
+    insert.run('exp_02', b, 1800000, receiptId);
+    const updateTotal = db.prepare('UPDATE trips SET spent_total = ? WHERE id = ?');
+    updateTotal.run(370000, a);
+    updateTotal.run(1800000, b);
+
+    db.close();
+    db = new DatabaseSync(file);
+    await initDatabase(await getDatabase());
+    await initDatabase(await getDatabase());
+    await trips().restore();
+    await trips().selectTrip(a);
+    await settle();
+    assert.deepEqual(expenses().expenses.map(item => item.id), [receiptId]);
+    assert.equal(expenses().totalSpent, 185000);
+    assert.equal(expenses().remainingBudget, 815000);
+    assert.equal(trips().activeTrip?.spentTotal, 185000);
+
+    await trips().selectTrip(b);
+    await settle();
+    assert.equal(expenses().expenses.length, 0);
+    assert.equal(expenses().totalSpent, 0);
+    assert.equal(trips().activeTrip?.spentTotal, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM expenses').get()?.count, 1);
+    await trips().selectTrip(a);
+    await settle();
   });
   await t.test('late A response cannot replace B, cached and pending expenses coexist', async () => {
     const cloud = { ...input, id: 'cloud', amount: 1000, createdAt: 1, isSynced: true };

@@ -52,6 +52,7 @@ export async function initDatabase(db: SQLite.SQLiteDatabase): Promise<void> {
     ${CREATE_SYNC_QUEUE_TABLE}
   `);
 
+  await removeLegacySampleExpenses(db);
   await migratePostsCache(db);
   const columns = await db.getAllAsync<{ name: string }>('PRAGMA table_info(sync_queue)');
   if (!columns.some(column => column.name === 'owner_uid')) {
@@ -74,6 +75,31 @@ export async function initDatabase(db: SQLite.SQLiteDatabase): Promise<void> {
     END WHERE owner_uid IS NULL AND json_valid(payload_json);
   `);
   await preserveLegacyImages(db);
+}
+
+async function removeLegacySampleExpenses(db: SQLite.SQLiteDatabase): Promise<void> {
+  // These IDs were reserved for sample rows and the old repository never queued them.
+  const sample = "id IN ('exp_01', 'exp_02') AND is_synced = 0";
+  const legacyRows = await db.getAllAsync(`SELECT 1 FROM expenses WHERE ${sample} LIMIT 1`);
+  if (!legacyRows.length) return;
+
+  // This connection is only used by initialization until getDatabase() resolves.
+  await db.execAsync('BEGIN IMMEDIATE');
+  try {
+    await db.execAsync(`
+      UPDATE trips
+      SET spent_total = (
+        SELECT COALESCE(SUM(amount), 0) FROM expenses
+        WHERE trip_id = trips.id AND NOT (${sample})
+      )
+      WHERE id IN (SELECT trip_id FROM expenses WHERE ${sample});
+      DELETE FROM expenses WHERE ${sample};
+    `);
+    await db.execAsync('COMMIT');
+  } catch (error) {
+    await db.execAsync('ROLLBACK');
+    throw error;
+  }
 }
 
 async function preserveLegacyImages(db: SQLite.SQLiteDatabase) {
