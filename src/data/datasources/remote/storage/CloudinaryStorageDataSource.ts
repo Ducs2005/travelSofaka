@@ -1,3 +1,4 @@
+import { File } from 'expo-file-system';
 import { compressImageForUpload } from './imageCompression';
 import type { CompressedImage } from './imageCompression';
 import type { PostImageStorage } from './PostImageStorage';
@@ -20,7 +21,7 @@ export class CloudinaryStorageDataSource implements PostImageStorage {
     return compressImageForUpload(localUri);
   }
 
-  async uploadPostImage(localUri: string, authorUid: string): Promise<string> {
+  async uploadPostImage(localUri: string, _authorUid: string): Promise<string> {
     if (!CLOUD_NAME || !UPLOAD_PRESET) {
       throw new Error(
         'Chưa cấu hình EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME / EXPO_PUBLIC_CLOUDINARY_UPLOAD_PRESET trong .env'
@@ -30,14 +31,8 @@ export class CloudinaryStorageDataSource implements PostImageStorage {
     const compressed = await this.compressImage(localUri);
     const formData = new FormData();
     formData.append('upload_preset', UPLOAD_PRESET);
-    formData.append(
-      'file',
-      {
-        uri: compressed.uri,
-        name: `post_${authorUid}_${Date.now()}.${compressed.fileExtension}`,
-        type: compressed.contentType,
-      } as unknown as Blob
-    );
+    // Expo fetch reads multipart bytes from File. A plain URI object has no bytes().
+    formData.append('file', new File(compressed.uri));
 
     const response = await fetch(
       `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/image/upload`,

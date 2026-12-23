@@ -4,7 +4,8 @@ import { ParseReceiptTextUseCase } from '@/domain/usecases/ocr/ParseReceiptTextU
 import { ExpenseLocalDataSource } from '../datasources/local/sqlite/ExpenseLocalDataSource';
 import { SyncQueueLocalDataSource } from '../datasources/local/sqlite/SyncQueueLocalDataSource';
 import { ExpenseRemoteDataSource } from '../datasources/remote/firestore/ExpenseRemoteDataSource';
-import { isConnectivityError } from '../datasources/remote/firestore/firestoreError';
+import { writeTransaction } from '../datasources/local/sqlite/database';
+import { syncEngine } from '../datasources/sync';
 import { IOCRDataSource, MLKitOCRDataSource } from '../datasources/remote/ocr/MLKitOCRDataSource';
 
 const remote = new ExpenseRemoteDataSource();
@@ -23,78 +24,69 @@ export class ExpenseRepositoryImpl implements IExpenseRepository {
     this.parseReceiptUseCase = parseReceiptUseCase;
   }
 
-  async getExpensesByTrip(tripId: string): Promise<ExpenseItem[]> {
-    try {
-      const remoteExpenses = await remote.getExpensesByTrip(tripId);
-      if (remoteExpenses.length > 0) {
-        for (const expense of remoteExpenses) {
-          await this.localDataSource.saveExpense(expense);
-        }
-        return remoteExpenses;
-      }
-    } catch (_error) {
-      const localExpenses = await this.localDataSource.getExpensesByTrip(tripId);
-      if (localExpenses.length > 0) return localExpenses;
-    }
-
-    const localExpenses = await this.localDataSource.getExpensesByTrip(tripId);
-    if (localExpenses.length > 0) return localExpenses;
-
-    const initialExpenses: ExpenseItem[] = [
-      {
-        id: 'exp_01',
-        tripId,
-        merchantName: 'Cộng Cà Phê (OCR)',
-        date: 'Oct 24, 2026',
-        amount: 185000,
-        category: 'FOOD',
-        isFromOCR: true,
-        splitMemberUids: ['Việt', 'Minh Anh', 'Bảo'],
-        isSynced: false,
-        createdAt: Date.now() - 3600000,
-      },
-      {
-        id: 'exp_02',
-        tripId,
-        merchantName: 'An Bang Homestay',
-        date: 'Oct 24, 2026',
-        amount: 1800000,
-        category: 'HOMESTAY',
-        isFromOCR: false,
-        splitMemberUids: ['Việt', 'Minh Anh', 'Bảo', 'Tú'],
-        isSynced: false,
-        createdAt: Date.now() - 7200000,
-      },
-    ];
-
-    for (const expense of initialExpenses) {
-      await this.localDataSource.saveExpense(expense);
-    }
-    return initialExpenses;
+  getLocalExpenses(tripId: string) {
+    return this.localDataSource.getExpensesByTrip(tripId);
   }
 
-  async addExpense(
-    expenseData: Omit<ExpenseItem, 'id' | 'createdAt' | 'isSynced'>,
-  ): Promise<ExpenseItem> {
-    try {
-      const saved = await remote.addExpense(expenseData);
-      await this.localDataSource.saveExpense(saved);
-      return saved;
-    } catch (error) {
-      const localExpense: ExpenseItem = {
-        ...expenseData,
-        id: `exp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        createdAt: Date.now(),
-        isSynced: false,
-      };
-      await this.localDataSource.saveExpense(localExpense);
-
-      // OFF-03: mất mạng thì xếp vào sync_queue để Sync Engine đẩy lên Firestore khi có mạng lại
-      if (isConnectivityError(error)) {
-        await this.syncQueue.enqueue('expenses', 'INSERT', localExpense);
-      }
-      return localExpense;
+  async getExpensesByTrip(tripId: string, isCurrent = () => true): Promise<ExpenseItem[]> {
+    const remoteItems = await remote.getExpensesByTrip(tripId).catch(() => []);
+    if (remoteItems.length) {
+      await writeTransaction(async tx => {
+        if (!isCurrent() || !await tx.getFirstAsync('SELECT id FROM trips WHERE id = ?', [tripId])) return;
+        for (const item of remoteItems) {
+          if (await tx.getFirstAsync("SELECT id FROM deleted_items WHERE kind='expenses' AND id = ?", [item.id])) continue;
+          if (item.tripId !== tripId) continue;
+          if (await tx.getFirstAsync('SELECT id FROM expenses WHERE id = ? AND is_synced = 0', [item.id])) continue;
+          await this.localDataSource.saveExpense(item, tx);
+        }
+      });
     }
+    return this.getLocalExpenses(tripId);
+  }
+
+  async addExpense(data: Omit<ExpenseItem, 'id' | 'createdAt' | 'isSynced'>): Promise<ExpenseItem> {
+    const uid = this.syncQueue.currentUid();
+    if (!uid) throw Error('Hãy đăng nhập lại.');
+    const expense = {
+      ...data, id: 'exp_' + Date.now() + '_' + Math.random().toString(36).slice(2),
+      createdAt: Date.now(), isSynced: false,
+    };
+    await writeTransaction(async tx => {
+      await this.localDataSource.saveExpense(expense, tx);
+      await this.syncQueue.enqueue('expenses', 'INSERT', expense, tx, uid);
+    });
+    void syncEngine.syncNow(true).catch(console.warn);
+    return expense;
+  }
+
+  async updateExpense(input: ExpenseItem): Promise<ExpenseItem> {
+    const uid = this.syncQueue.currentUid();
+    if (!uid) throw Error('Hãy đăng nhập lại.');
+    const item = { ...input, isSynced: false };
+    await writeTransaction(async tx => {
+      const stored = await tx.getFirstAsync('SELECT id FROM expenses WHERE id=? AND trip_id=?', [item.id, item.tripId]);
+      if (!stored) throw Error('Khoản chi không còn trong chuyến này.');
+      await this.localDataSource.saveExpense(item, tx);
+      await this.syncQueue.enqueue('expenses', 'UPDATE', item, tx, uid);
+    });
+    void syncEngine.syncNow(true).catch(console.warn);
+    return item;
+  }
+
+  async deleteExpense(id: string, tripId: string) {
+    const uid = this.syncQueue.currentUid();
+    if (!uid) throw Error('Hãy đăng nhập lại.');
+    await writeTransaction(async tx => {
+      const removed = await tx.runAsync('DELETE FROM expenses WHERE id=? AND trip_id=?', [id, tripId]);
+      if (!removed.changes) throw Error('Khoản chi không còn trong chuyến này.');
+      await tx.runAsync("INSERT INTO deleted_items VALUES ('expenses', ?)", [id]);
+      await tx.runAsync(
+        'UPDATE trips SET spent_total=(SELECT COALESCE(SUM(amount),0) FROM expenses WHERE trip_id=?) WHERE id=?',
+        [tripId, tripId]
+      );
+      await this.syncQueue.enqueue('expenses', 'DELETE', { id, tripId }, tx, uid);
+    });
+    void syncEngine.syncNow(true).catch(console.warn);
   }
 
   async scanReceiptOCR(imageUri: string, base64Data?: string): Promise<OCRScanResult> {

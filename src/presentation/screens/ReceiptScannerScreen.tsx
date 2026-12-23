@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
+  ScrollView,
   View,
   Text,
   StyleSheet,
@@ -7,9 +8,7 @@ import {
   ActivityIndicator,
   Image,
   Alert,
-  Platform,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { palette, typography, radii, spacing, shadows } from '@/core/theme';
 import {
@@ -29,11 +28,9 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
   onClose,
   onScanComplete,
 }) => {
-  const insets = useSafeAreaInsets();
-  const topInset = Math.max(insets.top, Platform.OS === 'ios' ? 44 : 20);
-  const bottomInset = Math.max(insets.bottom, Platform.OS === 'ios' ? 24 : 12);
 
-  const { scanReceipt, isScanningOCR } = useExpenseStore();
+  const { scanReceipt, isScanningOCR, setLatestOCRResult } = useExpenseStore();
+  const [originalId] = useState(useExpenseStore.getState().tripId);
   const [capturedImageUri, setCapturedImageUri] = useState<string | null>(null);
   const [capturedBase64, setCapturedBase64] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
@@ -60,8 +57,8 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
       const permission = await ImagePicker.requestCameraPermissionsAsync();
       if (!permission.granted) {
         Alert.alert(
-          'Quyền truy cập Camera',
-          'Vui lòng cấp quyền truy cập Camera để chụp hóa đơn thực tế.'
+          'Quyền truy cập máy ảnh',
+          'Vui lòng cấp quyền truy cập máy ảnh để chụp hóa đơn thực tế.'
         );
         return;
       }
@@ -81,7 +78,7 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
         processRealReceipt(asset.uri, asset.base64 || undefined);
       }
     } catch {
-      Alert.alert('Thông báo', 'Không thể khởi động camera trên thiết bị này.');
+      Alert.alert('Thông báo', 'Không thể khởi động máy ảnh trên thiết bị này.');
     }
   };
 
@@ -117,8 +114,12 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
 
   // 3. Process the actual receipt via OCR
   const processRealReceipt = async (imageUri: string, base64?: string) => {
+    if (!originalId || originalId !== useExpenseStore.getState().tripId) {
+      Alert.alert('Chọn lại chuyến đi', 'Chuyến đi đã thay đổi.');
+      return;
+    }
     setIsProcessing(true);
-    setProcessingStatusText('Đang gửi ảnh tới AI OCR Engine...');
+    setProcessingStatusText('Đang đọc hóa đơn…');
 
     try {
       const result = await scanReceipt(imageUri, base64);
@@ -126,7 +127,7 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
 
       setTimeout(() => {
         setIsProcessing(false);
-        if (onScanComplete) {
+        if (onScanComplete && originalId === useExpenseStore.getState().scanTripId) {
           onScanComplete(result);
         }
       }, 500);
@@ -139,16 +140,18 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
           {
             text: 'Nhập thủ công',
             onPress: () => {
-              if (onScanComplete) {
-                onScanComplete({
+              if (onScanComplete && originalId === useExpenseStore.getState().scanTripId) {
+                const manual: OCRScanResult = {
                   merchantName: 'Hóa đơn chưa nhận diện',
-                  date: new Date().toLocaleDateString('vi-VN'),
+                  date: '',
                   amount: 0,
                   confidence: 0,
                   category: 'OTHER',
                   rawText: '',
                   imageUri,
-                });
+                };
+                setLatestOCRResult(manual);
+                onScanComplete(manual);
               }
             },
           },
@@ -168,11 +171,13 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
   };
 
   return (
-    <View style={[styles.container, { paddingBottom: bottomInset }]}>
+    <ScrollView contentContainerStyle={[styles.container, { paddingBottom: 12 }]}>
       {/* TOP BAR WITH SAFE NOTCH INSET */}
-      <View style={[styles.topBar, { paddingTop: topInset + 4 }]}>
+      <View style={[styles.topBar, { paddingTop: 12 }]}>
         <TouchableOpacity
           style={styles.circleCloseBtn}
+          accessibilityLabel="Đóng máy quét"
+          accessibilityRole="button"
           onPress={onClose}
           activeOpacity={0.7}
         >
@@ -180,7 +185,7 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
         </TouchableOpacity>
 
         <View style={styles.ocrBadge}>
-          <Text style={styles.ocrBadgeText}>AI RECEIPT OCR</Text>
+          <Text style={styles.ocrBadgeText}>Quét hóa đơn</Text>
         </View>
 
         <View style={{ width: 32 }} />
@@ -218,13 +223,13 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
 
               <View style={styles.viewfinderPromptContainer}>
                 <View style={styles.cameraIconCircle}>
-                  <CameraIcon size={32} color="#2DD4BF" />
+                  <CameraIcon size={32} color={palette.teal[400]} />
                 </View>
                 <Text style={styles.viewfinderTitle}>
                   Căn chỉnh hóa đơn vào khung ngắm
                 </Text>
                 <Text style={styles.viewfinderSubtitle}>
-                  Chạm để mở camera và quét hóa đơn thực tế
+                  Chạm để mở máy ảnh và quét hóa đơn thực tế
                 </Text>
               </View>
             </TouchableOpacity>
@@ -237,7 +242,7 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
               <Text style={styles.scanningText}>
                 {processingStatusText}
               </Text>
-              <Text style={styles.scanningSub}>Google ML Kit & Cloud AI Vision</Text>
+              <Text style={styles.scanningSub}>Vui lòng đợi trong giây lát</Text>
             </View>
           )}
         </View>
@@ -249,8 +254,8 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
             onPress={handleLaunchCamera}
             activeOpacity={0.8}
           >
-            <CameraIcon size={15} color="#E2E8F0" />
-            <Text style={styles.shortcutBtnText}>Mở Camera</Text>
+            <CameraIcon size={15} color={palette.slate[200]} />
+            <Text style={styles.shortcutBtnText}>Mở máy ảnh</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -258,7 +263,7 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
             onPress={handlePickFromGallery}
             activeOpacity={0.8}
           >
-            <ImageIcon size={15} color="#E2E8F0" />
+            <ImageIcon size={15} color={palette.slate[200]} />
             <Text style={styles.shortcutBtnText}>Chọn ảnh từ máy</Text>
           </TouchableOpacity>
         </View>
@@ -269,10 +274,10 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
         {/* OCR EXPLANATION BOX */}
         <View style={styles.explanationCard}>
           <View style={styles.explanationRow}>
-            <LightbulbIcon size={16} color="#2DD4BF" />
+            <LightbulbIcon size={16} color={palette.teal[400]} />
             <Text style={styles.explanationText}>
-              <Text style={styles.explanationHighlight}>OCR Explanation: </Text>
-              Tự động nhận diện tên quán, ngày tháng và tổng tiền từ ảnh chụp thật.
+              <Text style={styles.explanationHighlight}>Nhận diện tự động · </Text>
+              Đọc tên quán, ngày tháng và tổng tiền từ ảnh chụp thật.
             </Text>
           </View>
         </View>
@@ -289,17 +294,17 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
               ? 'Đang phân tích...'
               : capturedImageUri
               ? 'Quét lại ảnh này'
-              : 'Chụp hóa đơn bằng Camera'}
+              : 'Chụp hóa đơn'}
           </Text>
         </TouchableOpacity>
       </View>
-    </View>
+    </ScrollView>
   );
 };
 
 const styles = StyleSheet.create({
   container: {
-    flex: 1,
+    flexGrow: 1,
     backgroundColor: '#090D16', // Deep dark slate background like design
     justifyContent: 'space-between',
     paddingHorizontal: 16,
@@ -327,14 +332,14 @@ const styles = StyleSheet.create({
   ocrBadge: {
     backgroundColor: 'rgba(20, 184, 166, 0.15)',
     borderWidth: 1,
-    borderColor: '#14B8A6',
+    borderColor: palette.teal[500],
     paddingHorizontal: 14,
     paddingVertical: 5,
     borderRadius: 20,
   },
   ocrBadgeText: {
-    color: '#2DD4BF',
-    fontSize: 10,
+    color: palette.teal[400],
+    fontSize: 12,
     fontWeight: '800',
     letterSpacing: 0.8,
   },
@@ -349,7 +354,7 @@ const styles = StyleSheet.create({
     height: 340,
     borderRadius: 26,
     borderWidth: 1.8,
-    borderColor: '#2DD4BF', // Glowing teal border matching screenshot
+    borderColor: palette.teal[400], // Glowing teal border matching screenshot
     backgroundColor: '#0E1626',
     justifyContent: 'center',
     alignItems: 'center',
@@ -369,7 +374,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     width: 28,
     height: 28,
-    borderColor: '#2DD4BF',
+    borderColor: palette.teal[400],
   },
   topLeftCorner: {
     top: 18,
@@ -416,14 +421,14 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   viewfinderTitle: {
-    color: '#F8FAFC',
+    color: palette.slate[50],
     fontSize: 14,
     fontWeight: '700',
     textAlign: 'center',
   },
   viewfinderSubtitle: {
-    color: '#94A3B8',
-    fontSize: 11,
+    color: palette.slate[500],
+    fontSize: 12,
     textAlign: 'center',
     lineHeight: 16,
   },
@@ -446,10 +451,10 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#2DD4BF',
+    borderColor: palette.teal[400],
   },
   retakePhotoText: {
-    color: '#2DD4BF',
+    color: palette.teal[400],
     fontSize: 12,
     fontWeight: '700',
   },
@@ -462,15 +467,15 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   scanningText: {
-    color: '#2DD4BF',
+    color: palette.teal[400],
     fontSize: 13,
     fontWeight: '700',
     marginTop: 6,
     textAlign: 'center',
   },
   scanningSub: {
-    color: '#94A3B8',
-    fontSize: 10,
+    color: palette.slate[500],
+    fontSize: 12,
   },
   cameraShortcutsRow: {
     flexDirection: 'row',
@@ -489,8 +494,8 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   shortcutBtnText: {
-    color: '#E2E8F0',
-    fontSize: 11.5,
+    color: palette.slate[200],
+    fontSize: 12,
     fontWeight: '600',
   },
   bottomSection: {
@@ -510,17 +515,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   explanationText: {
-    fontSize: 10.5,
-    color: '#CBD5E1',
+    fontSize: 12,
+    color: palette.slate[300],
     lineHeight: 16,
     textAlign: 'center',
   },
   explanationHighlight: {
-    color: '#2DD4BF',
+    color: palette.teal[400],
     fontWeight: '700',
   },
   coralScanButton: {
-    backgroundColor: '#FF6B6B', // Exact salmon/coral color from design
+    backgroundColor: palette.coral[800], // Exact salmon/coral color from design
     paddingVertical: 14,
     borderRadius: 20,
     alignItems: 'center',

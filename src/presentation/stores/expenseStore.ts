@@ -1,3 +1,4 @@
+import type { TripPlan } from '@/domain/entities/trip';
 import { create } from 'zustand';
 import { ExpenseCategory, ExpenseItem } from '@/domain/entities/expense';
 import { OCRScanResult } from '@/domain/repositories/expense_repository';
@@ -11,6 +12,11 @@ const expenseRepository = new ExpenseRepositoryImpl();
 const calculateBudgetUseCase = new CalculateBudgetUseCase();
 
 export interface ExpenseState {
+  tripId: string | null;
+  scanTripId: string | null;
+  openTrip: (trip: TripPlan | null) => Promise<void>;
+  error: string | null;
+  isSaving: boolean;
   expenses: ExpenseItem[];
   totalBudget: number;
   totalSpent: number;
@@ -25,114 +31,122 @@ export interface ExpenseState {
 
   // Actions
   addExpense: (
-    expense: Omit<ExpenseItem, 'id' | 'createdAt' | 'isSynced'> | ExpenseItem
+    expense: Omit<ExpenseItem, 'id' | 'createdAt' | 'isSynced'> | ExpenseItem, editId?: string
   ) => Promise<ExpenseItem>;
-  deleteExpense: (id: string) => void;
+  deleteExpense: (id: string) => Promise<void>;
   setBudget: (budget: number) => void;
   setExpenses: (expenses: ExpenseItem[]) => void;
   scanReceipt: (imageUri: string, base64Data?: string) => Promise<OCRScanResult>;
+  startManualEntry: () => void;
   setLatestOCRResult: (result: OCRScanResult | null) => void;
   getCategoryTotal: (category: ExpenseCategory) => number;
   getSplitSummary: () => Record<string, number>;
 }
 
-const initialExpenses: ExpenseItem[] = [
-  {
-    id: 'exp_1',
-    tripId: 'trip_danang_hoian_01',
-    merchantName: 'Cộng Cà Phê (OCR)',
-    date: 'Oct 24, 2026',
-    amount: 185000,
-    category: 'FOOD',
-    isFromOCR: true,
-    splitMemberUids: ['Việt', 'Minh Anh', 'Bảo'],
-    createdAt: Date.now() - 86400000,
-    isSynced: true,
-  },
-  {
-    id: 'exp_2',
-    tripId: 'trip_danang_hoian_01',
-    merchantName: 'An Bang Homestay',
-    date: 'Oct 24, 2026',
-    amount: 1800000,
-    category: 'HOMESTAY',
-    isFromOCR: false,
-    splitMemberUids: ['Việt', 'Minh Anh', 'Bảo', 'Tú'],
-    createdAt: Date.now() - 72000000,
-    isSynced: true,
-  },
-  {
-    id: 'exp_3',
-    tripId: 'trip_danang_hoian_01',
-    merchantName: 'Motorbike Rentals',
-    date: 'Oct 24, 2026',
-    amount: 650000,
-    category: 'TRANSPORT',
-    isFromOCR: false,
-    splitMemberUids: ['Việt', 'Minh Anh', 'Bảo', 'Tú'],
-    createdAt: Date.now() - 57600000,
-    isSynced: true,
-  },
-];
+function validDate(value: string) {
+  const numeric = /^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/.exec(value);
+  const english = /^([a-z]{3}) (\d{1,2}), (\d{4})$/i.exec(value);
+  if (!numeric && !english) return false;
+  const day = Number(numeric?.[1] ?? english?.[2]);
+  const month = numeric ? Number(numeric[2]) - 1
+    : 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ').indexOf(english![1].toLowerCase());
+  const year = Number(numeric?.[3] ?? english?.[3]);
+  const date = new Date(year, month, day);
+  return date.getFullYear() === year && date.getMonth() === month && date.getDate() === day;
+}
 
-const initialBudget = 6000000;
-const initialSummary = calculateBudgetUseCase.execute(initialBudget, initialExpenses);
+let generation = 0;
+let revision = 0;
+const initialSummary = calculateBudgetUseCase.execute(0, []);
 
 export const useExpenseStore = create<ExpenseState>((set, get) => ({
-  expenses: initialExpenses,
-  totalBudget: initialBudget,
-  totalSpent: initialSummary.totalSpent,
-  remainingBudget: initialSummary.remainingBudget,
-  budgetUsagePercentage: initialSummary.usagePercentage,
+  expenses: [],
+  tripId: null,
+  scanTripId: null,
+  error: null,
+  totalBudget: 0,
+  totalSpent: 0,
+  remainingBudget: 0,
+  budgetUsagePercentage: 0,
   budgetStatus: initialSummary.status,
   budgetStatusColor: initialSummary.statusColor,
   isLoading: false,
+  isSaving: false,
   isScanningOCR: false,
   latestOCRResult: null,
-  activeFriends: ['Việt', 'Minh Anh', 'Bảo', 'Tú'],
+  activeFriends: [],
 
-  addExpense: async (expenseInput) => {
-    set({ isLoading: true });
+  openTrip: async trip => {
+    const token = ++generation;
+    set({
+      tripId: trip?.id ?? null, totalBudget: trip?.budgetTotal ?? 0,
+      activeFriends: trip?.joinedMemberUids ?? [], latestOCRResult: null, scanTripId: null,
+      isLoading: !!trip, isSaving: false, isScanningOCR: false, error: null,
+    });
+    get().setExpenses([]);
+    if (!trip) return;
     try {
-      const isFullItem = 'id' in expenseInput;
-      const createdItem: ExpenseItem = isFullItem
-        ? (expenseInput as ExpenseItem)
-        : await expenseRepository.addExpense(
-            expenseInput as Omit<ExpenseItem, 'id' | 'createdAt' | 'isSynced'>
-          );
-
-      const updatedExpenses = [createdItem, ...get().expenses];
-      const summary = calculateBudgetUseCase.execute(get().totalBudget, updatedExpenses);
-
-      set({
-        expenses: updatedExpenses,
-        totalSpent: summary.totalSpent,
-        remainingBudget: summary.remainingBudget,
-        budgetUsagePercentage: summary.usagePercentage,
-        budgetStatus: summary.status,
-        budgetStatusColor: summary.statusColor,
-        isLoading: false,
-      });
-
-      return createdItem;
-    } catch (error) {
+      const cached = await expenseRepository.getLocalExpenses(trip.id);
+      if (token !== generation) return;
+      get().setExpenses(cached);
       set({ isLoading: false });
-      throw error;
+      const snapshot = revision;
+      const isCurrent = () => token === generation && revision === snapshot;
+      const items = await expenseRepository.getExpensesByTrip(trip.id, isCurrent);
+      if (!isCurrent()) return;
+      const ids = new Set(items.map(item => item.id));
+      get().setExpenses([...get().expenses.filter(item => !ids.has(item.id)), ...items]);
+    } catch {
+      if (token === generation) set({ error: 'Không tải được chi phí.', isLoading: false });
     }
   },
 
-  deleteExpense: (id: string) => {
-    const updatedExpenses = get().expenses.filter((e) => e.id !== id);
-    const summary = calculateBudgetUseCase.execute(get().totalBudget, updatedExpenses);
+  addExpense: async (input, editId) => {
+    const { tripId, isSaving, isLoading, scanTripId } = get();
+    if (!tripId || input.tripId !== tripId || (input.isFromOCR && scanTripId !== tripId))
+      throw Error('Chuyến đi đã thay đổi. Hãy chọn và quét lại.');
+    if (isSaving || isLoading) throw Error('Đang xử lý chi phí.');
+    if (!Number.isSafeInteger(input.amount) || input.amount <= 0 || !validDate(input.date.trim()))
+      throw Error('Kiểm tra số tiền và ngày hóa đơn.');
+    const original = get().expenses.find(item => item.id === editId);
+    if (editId && (!original || original.tripId !== tripId)) throw Error('Khoản chi đã thay đổi.');
+    if (!input.merchantName.trim() || new Set(input.splitMemberUids).size !== input.splitMemberUids.length)
+      throw Error('Kiểm tra tên và danh sách thành viên.');
+    if (!input.splitMemberUids.length || input.splitMemberUids.some(uid => !get().activeFriends.includes(uid)))
+      throw Error('Chọn thành viên thuộc chuyến đi.');
+    const token = generation;
+    revision++;
+    set({ isSaving: true });
+    try {
+      const item = original
+        ? await expenseRepository.updateExpense({
+            ...original, merchantName: input.merchantName.trim(), amount: input.amount,
+            category: input.category, date: input.date, splitMemberUids: input.splitMemberUids,
+          })
+        : await expenseRepository.addExpense(input);
+      if (token === generation) {
+        get().setExpenses([item, ...get().expenses.filter(e => e.id !== item.id)]);
+        set({ latestOCRResult: null, scanTripId: null });
+      }
+      return item;
+    } finally {
+      if (token === generation) set({ isSaving: false });
+    }
+  },
 
-    set({
-      expenses: updatedExpenses,
-      totalSpent: summary.totalSpent,
-      remainingBudget: summary.remainingBudget,
-      budgetUsagePercentage: summary.usagePercentage,
-      budgetStatus: summary.status,
-      budgetStatusColor: summary.statusColor,
-    });
+  deleteExpense: async id => {
+    const { tripId, expenses, isLoading, isSaving } = get();
+    if (!tripId || isLoading || isSaving || !expenses.some(e => e.id === id && e.tripId === tripId))
+      throw Error('Không thể xóa khoản chi này.');
+    const token = generation;
+    revision++;
+    set({ isSaving: true });
+    try {
+      await expenseRepository.deleteExpense(id, tripId);
+      if (token === generation) get().setExpenses(get().expenses.filter(e => e.id !== id));
+    } finally {
+      if (token === generation) set({ isSaving: false });
+    }
   },
 
   setBudget: (newBudget: number) => {
@@ -159,19 +173,25 @@ export const useExpenseStore = create<ExpenseState>((set, get) => ({
   },
 
   scanReceipt: async (imageUri: string, base64Data?: string) => {
-    set({ isScanningOCR: true });
+    const token = generation;
+    const tripId = get().tripId;
+    if (!tripId || get().isScanningOCR) throw Error('Hãy chọn chuyến đi.');
+    set({ isScanningOCR: true, scanTripId: tripId, latestOCRResult: null });
     try {
       const result = await expenseRepository.scanReceiptOCR(imageUri, base64Data);
+      if (token !== generation) throw Error('Chuyến đi đã thay đổi.');
       set({
         latestOCRResult: result,
         isScanningOCR: false,
       });
       return result;
     } catch (error) {
-      set({ isScanningOCR: false });
+      if (token === generation) set({ isScanningOCR: false });
       throw error;
     }
   },
+
+  startManualEntry: () => set({ latestOCRResult: null, scanTripId: get().tripId }),
 
   setLatestOCRResult: (result: OCRScanResult | null) => {
     set({ latestOCRResult: result });

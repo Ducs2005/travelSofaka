@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc, documentId, getDocsFromServer,
   getDocs,
   addDoc,
   setDoc,
@@ -56,7 +57,12 @@ export class ExpenseRemoteDataSource {
     };
   }
 
-  /** Ghi đè/tạo mới theo id cục bộ — Sync Engine dùng khi đẩy khoản chi tạo lúc ngoại tuyến */
+  async deleteExpense(id: string, tripId: string) {
+    const matches = await getDocsFromServer(query(this.col,
+      where('tripId', '==', tripId), where(documentId(), '==', id)));
+    if (!matches.empty) await deleteDoc(matches.docs[0].ref);
+  }
+
   async upsertExpense(expense: ExpenseItem): Promise<void> {
     const { id, ...rest } = expense;
     await setDoc(

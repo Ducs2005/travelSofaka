@@ -75,6 +75,7 @@ export const CREATE_POSTS_CACHE_TABLE = `
 export const CREATE_SYNC_QUEUE_TABLE = `
   CREATE TABLE IF NOT EXISTS sync_queue (
     id TEXT PRIMARY KEY NOT NULL,
+    owner_uid TEXT,
     table_name TEXT NOT NULL,
     action TEXT NOT NULL, -- INSERT, UPDATE, DELETE
     payload_json TEXT NOT NULL,

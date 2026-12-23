@@ -1,3 +1,4 @@
+import { displayError } from '@/core/utils/display';
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, Image, ActivityIndicator } from 'react-native';
 import { palette, typography, radii, spacing } from '@/core/theme';
@@ -5,8 +6,10 @@ import { Button, Card, Input, Badge } from '@/presentation/components/common';
 import { useAppNavigation } from '@/presentation/navigation/NavigationContext';
 import { useAuthStore } from '@/presentation/stores/authStore';
 import { AuthRepositoryImpl } from '@/data/repositories/AuthRepositoryImpl';
+import { RequestPasswordResetUseCase } from '@/domain/usecases/auth/AuthUseCases';
 
 const authRepo = new AuthRepositoryImpl();
+const resetPassword = new RequestPasswordResetUseCase(authRepo);
 
 export const LoginScreen: React.FC = () => {
   const { navigate } = useAppNavigation();
@@ -16,6 +19,30 @@ export const LoginScreen: React.FC = () => {
   const [password, setPassword] = useState('');
   const [isRegisterMode, setIsRegisterMode] = useState(false);
   const [displayName, setDisplayName] = useState('');
+  const [resetMode, setResetMode] = useState(false);
+  const [resetSent, setResetSent] = useState(false);
+
+  const toggleReset = () => {
+    if (useAuthStore.getState().isLoading) return;
+    setResetMode(!resetMode);
+    setResetSent(false);
+    setPassword('');
+    setError(null);
+  };
+
+  const handleReset = async () => {
+    if (useAuthStore.getState().isLoading) return;
+    setLoading(true);
+    setError(null);
+    try {
+      await resetPassword.execute(email);
+      setResetSent(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Không thể gửi yêu cầu.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleLogin = async () => {
     if (!email.trim() || !password.trim()) {
@@ -29,8 +56,7 @@ export const LoginScreen: React.FC = () => {
       setUser(user);
       navigate('HOME');
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Đăng nhập thất bại';
-      setError(msg.includes('invalid-credential') ? 'Email hoặc mật khẩu không đúng' : msg);
+      setError(displayError(e, 'Đăng nhập thất bại'));
     } finally {
       setLoading(false);
     }
@@ -52,8 +78,7 @@ export const LoginScreen: React.FC = () => {
       setUser(user);
       navigate('HOME');
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Đăng ký thất bại';
-      setError(msg.includes('email-already-in-use') ? 'Email đã được sử dụng' : msg);
+      setError(displayError(e, 'Đăng ký thất bại'));
     } finally {
       setLoading(false);
     }
@@ -68,14 +93,21 @@ export const LoginScreen: React.FC = () => {
           style={styles.heroImage}
         />
         <View style={styles.heroOverlay}>
-          <Badge label="STUDENT TRAVEL SQUAD" variant="coral" style={{ marginBottom: 6 }} />
-          <Text style={styles.heroTitle}>TripMate</Text>
-          <Text style={styles.heroSubtitle}>Plan together, split bills easily, travel further.</Text>
+          <Badge label="DU LỊCH SINH VIÊN" variant="coral" style={{ marginBottom: 6 }} />
+          <Text style={styles.heroTitle}>TravelSofaka</Text>
+          <Text style={styles.heroSubtitle}>Cùng lên lịch, chia tiền và khám phá điểm đến mới.</Text>
         </View>
       </View>
 
       {/* Auth Card */}
       <Card style={styles.formCard}>
+        {resetMode && (
+          <Text accessibilityLiveRegion="polite" style={styles.resetInfo}>
+            {resetSent
+              ? 'Nếu email này có tài khoản, bạn sẽ nhận được liên kết đặt lại mật khẩu. Hãy kiểm tra cả thư rác.'
+              : 'Nhập email đăng ký để nhận liên kết đặt lại mật khẩu.'}
+          </Text>
+        )}
         {isRegisterMode && (
           <Input
             label="Tên hiển thị"
@@ -89,50 +121,64 @@ export const LoginScreen: React.FC = () => {
         <Input
           label="Email"
           value={email}
-          onChangeText={setEmail}
-          placeholder="name@student.edu.vn"
+          editable={!isLoading}
+          onChangeText={(value) => {
+            setEmail(value);
+            setResetSent(false);
+            setError(null);
+          }}
+          placeholder="ban@sinhvien.edu.vn"
           keyboardType="email-address"
           autoCapitalize="none"
         />
 
-        <Input
-          label="Mật khẩu"
-          value={password}
-          onChangeText={setPassword}
-          placeholder={isRegisterMode ? 'Ít nhất 6 ký tự' : 'Nhập mật khẩu'}
-          secureTextEntry
-        />
+        {!resetMode && (
+          <Input
+            label="Mật khẩu"
+            value={password}
+            onChangeText={setPassword}
+            placeholder={isRegisterMode ? 'Ít nhất 6 ký tự' : 'Nhập mật khẩu'}
+            secureTextEntry
+          />
+        )}
 
         {/* Error message */}
         {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
         {isLoading ? (
           <ActivityIndicator
-            color={palette.teal[600]}
+            color={palette.teal[700]}
             size="large"
             style={{ marginTop: spacing.md }}
           />
-        ) : (
+        ) : resetSent ? null : (
           <Button
-            title={isRegisterMode ? 'Tạo tài khoản' : 'Đăng nhập'}
+            title={resetMode ? 'Gửi liên kết đặt lại mật khẩu' : isRegisterMode ? 'Tạo tài khoản' : 'Đăng nhập'}
             variant="primary"
-            onPress={isRegisterMode ? handleRegister : handleLogin}
+            onPress={resetMode ? handleReset : isRegisterMode ? handleRegister : handleLogin}
             style={{ marginTop: spacing.xs }}
           />
         )}
 
-        <Text style={styles.footerPrompt}>
-          {isRegisterMode ? 'Đã có tài khoản? ' : 'Chưa có tài khoản? '}
-          <Text
-            style={styles.footerLink}
-            onPress={() => {
-              setIsRegisterMode((prev) => !prev);
-              setError(null);
-            }}
-          >
-            {isRegisterMode ? 'Đăng nhập' : 'Đăng ký ngay'}
+        {!isLoading && !isRegisterMode && (
+          <Text accessibilityRole="button" style={styles.resetLink} onPress={toggleReset}>
+            {resetMode ? 'Quay lại đăng nhập' : 'Quên mật khẩu?'}
           </Text>
-        </Text>
+        )}
+        {!isLoading && !resetMode && (
+          <Text style={styles.footerPrompt}>
+            {isRegisterMode ? 'Đã có tài khoản? ' : 'Chưa có tài khoản? '}
+            <Text
+              style={styles.footerLink}
+              onPress={() => {
+                setIsRegisterMode((prev) => !prev);
+                setError(null);
+              }}
+            >
+              {isRegisterMode ? 'Đăng nhập' : 'Đăng ký ngay'}
+            </Text>
+          </Text>
+        )}
       </Card>
     </View>
   );
@@ -177,10 +223,20 @@ const styles = StyleSheet.create({
     backgroundColor: palette.common.white,
   },
   errorText: {
-    color: palette.coral[500],
+    color: palette.coral[800],
     fontSize: typography.fontSizes.xs,
     marginTop: spacing.sm,
     textAlign: 'center',
+  },
+  resetInfo: {
+    color: palette.slate[600],
+    marginBottom: spacing.md,
+  },
+  resetLink: {
+    color: palette.teal[700],
+    textAlign: 'center',
+    paddingVertical: spacing.md,
+    fontWeight: typography.fontWeights.bold,
   },
   footerPrompt: {
     textAlign: 'center',
@@ -189,7 +245,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.xl,
   },
   footerLink: {
-    color: palette.coral[500],
+    color: palette.coral[800],
     fontWeight: typography.fontWeights.bold,
   },
 });

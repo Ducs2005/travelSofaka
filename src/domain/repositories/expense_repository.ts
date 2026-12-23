@@ -20,6 +20,8 @@ export interface OCRScanResult {
 export interface IExpenseRepository {
   getExpensesByTrip(tripId: string): Promise<ExpenseItem[]>;
   addExpense(expense: Omit<ExpenseItem, 'id' | 'createdAt' | 'isSynced'>): Promise<ExpenseItem>;
+  updateExpense(item: ExpenseItem): Promise<ExpenseItem>;
+  deleteExpense(id: string, tripId: string): Promise<void>;
   scanReceiptOCR(imageUri: string, base64Data?: string): Promise<OCRScanResult>;
 }
 

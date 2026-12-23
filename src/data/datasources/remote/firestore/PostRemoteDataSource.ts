@@ -2,7 +2,8 @@ import {
   collection,
   getDocs,
   addDoc,
-  updateDoc,
+  runTransaction,
+  writeBatch,
   setDoc,
   doc,
   deleteDoc,
@@ -13,7 +14,7 @@ import {
   Timestamp,
   increment,
 } from 'firebase/firestore';
-import { db } from '@/core/firebase/firebaseConfig';
+import { auth, db } from '@/core/firebase/firebaseConfig';
 import { formatRelativeTime } from '@/core/utils/relativeTime';
 import { CommentInput, PostComment, TravelPost } from '@/domain/entities/post';
 
@@ -39,7 +40,7 @@ export class PostRemoteDataSource {
   async getFeedPosts(): Promise<TravelPost[]> {
     const q = query(this.col, orderBy('createdAt', 'desc'), limit(50));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => {
+    return snap.docs.filter(d => !d.metadata.hasPendingWrites).map((d) => {
       const data = d.data();
       const createdAt = timestampToMs(data.createdAt);
       return {
@@ -66,7 +67,7 @@ export class PostRemoteDataSource {
       id: docRef.id,
       likesCount: 0,
       commentsCount: 0,
-      timeAgo: 'Just now',
+      timeAgo: 'Vừa xong',
       createdAt: Date.now(),
       isSynced: true,
     };
@@ -77,17 +78,29 @@ export class PostRemoteDataSource {
     const { id, ...rest } = post;
     await setDoc(
       doc(this.col, id),
-      { ...rest, isSynced: true, createdAt: post.createdAt },
+      { ...rest, isSynced: true, createdAt: Timestamp.fromMillis(post.createdAt) },
       { merge: true }
     );
   }
 
-  async likePost(postId: string): Promise<void> {
-    await updateDoc(doc(this.col, postId), { likesCount: increment(1) });
+  private async setLike(postId: string, liked: boolean, uid = auth.currentUser?.uid): Promise<void> {
+    if (!uid || uid !== auth.currentUser?.uid) throw Error('Sai tài khoản thả tim.');
+    const post = doc(this.col, postId);
+    const like = doc(post, 'likes', uid);
+    await runTransaction(db, async transaction => {
+      if ((await transaction.get(like)).exists() === liked) return;
+      if (liked) transaction.set(like, { createdAt: serverTimestamp() });
+      else transaction.delete(like);
+      transaction.update(post, { likesCount: increment(liked ? 1 : -1) });
+    });
   }
 
-  async unlikePost(postId: string): Promise<void> {
-    await updateDoc(doc(this.col, postId), { likesCount: increment(-1) });
+  likePost(postId: string, uid?: string): Promise<void> {
+    return this.setLike(postId, true, uid);
+  }
+
+  unlikePost(postId: string, uid?: string): Promise<void> {
+    return this.setLike(postId, false, uid);
   }
 
   async getComments(postId: string): Promise<PostComment[]> {
@@ -109,8 +122,11 @@ export class PostRemoteDataSource {
 
   async addComment(postId: string, comment: CommentInput): Promise<PostComment> {
     const commentsCol = collection(db, 'posts', postId, 'comments');
-    const docRef = await addDoc(commentsCol, { ...comment, createdAt: serverTimestamp() });
-    await updateDoc(doc(this.col, postId), { commentsCount: increment(1) });
+    const docRef = doc(commentsCol);
+    const batch = writeBatch(db);
+    batch.set(docRef, { ...comment, createdAt: serverTimestamp() });
+    batch.update(doc(this.col, postId), { commentsCount: increment(1), lastCommentId: docRef.id });
+    await batch.commit();
     return {
       ...comment,
       id: docRef.id,

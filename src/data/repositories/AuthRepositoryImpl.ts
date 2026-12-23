@@ -18,6 +18,10 @@ export class AuthRepositoryImpl implements IAuthRepository {
     return remote.registerWithEmail(email, password, name);
   }
 
+  async requestPasswordReset(email: string): Promise<void> {
+    return remote.requestPasswordReset(email);
+  }
+
   async logout(): Promise<void> {
     return remote.logout();
   }
@@ -29,6 +33,7 @@ export class AuthRepositoryImpl implements IAuthRepository {
   async updateProfile(profile: Partial<UserProfile>): Promise<UserProfile> {
     const current = remote.getCurrentUser();
     if (!current) throw new Error('Chưa đăng nhập');
+    if (profile.uid && profile.uid !== current.uid) throw new Error('Tài khoản đã thay đổi.');
     await remote.updateProfile(current.uid, profile);
     return { ...current, ...profile };
   }

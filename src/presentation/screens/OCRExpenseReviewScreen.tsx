@@ -1,3 +1,10 @@
+import { FormHeader } from '@/presentation/components/common/FormHeader';
+import { displayDate } from '@/core/utils/display';
+import { splitBill } from '@/domain/usecases/expense/CalculateBudgetUseCase';
+import { categories, money } from './TripOverview';
+import { useAppNavigation } from '../navigation/NavigationContext';
+import { useTripStore } from '../stores/tripStore';
+import { useAuthStore } from '../stores/authStore';
 import React, { useState } from 'react';
 import {
   View,
@@ -10,16 +17,7 @@ import {
   Alert,
   Platform,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { palette, typography, radii, spacing, shadows } from '@/core/theme';
-import { BottomNavBar, BottomNavTab } from '@/presentation/components/common/BottomNavBar';
-import {
-  CoffeeIcon,
-  HomeIcon,
-  MotorbikeIcon,
-  TicketIcon,
-  ReceiptIcon,
-} from '@/presentation/components/common/MonochromeIcons';
 import { useExpenseStore } from '@/presentation/stores/expenseStore';
 import { OCRScanResult } from '@/domain/repositories/expense_repository';
 import { ExpenseCategory } from '@/domain/entities/expense';
@@ -28,23 +26,29 @@ interface OCRExpenseReviewScreenProps {
   initialScanResult?: OCRScanResult | null;
   onRetake?: () => void;
   onSaveSuccess?: () => void;
-  onNavTabPress?: (tab: BottomNavTab) => void;
 }
 
 export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
   initialScanResult,
   onRetake,
   onSaveSuccess,
-  onNavTabPress,
 }) => {
-  const insets = useSafeAreaInsets();
-  const topInset = Math.max(insets.top, Platform.OS === 'ios' ? 44 : 20);
+  const { params, goBack } = useAppNavigation();
+  const editId: string | undefined = params.editId;
+  const original = useExpenseStore(state => state.expenses.find(e => e.id === editId));
+  const manual = params.manual === true;
 
-  const { addExpense, latestOCRResult } = useExpenseStore();
+  const { addExpense, latestOCRResult, scanTripId } = useExpenseStore();
+  const activeTrip = useTripStore(state => state.activeTrip);
+  const user = useAuthStore(state => state.user);
+  const [originalId] = useState(scanTripId);
+  const saving = React.useRef(false);
 
-  const scanData = initialScanResult || latestOCRResult || {
+  const scanData: OCRScanResult = original ? {
+    ...original, imageUri: original.receiptImageUrl, confidence: 0,
+  } : initialScanResult || latestOCRResult || {
     merchantName: '',
-    date: new Date().toLocaleDateString('vi-VN'),
+    date: '',
     amount: 0,
     confidence: 0,
     category: 'FOOD' as ExpenseCategory,
@@ -52,23 +56,17 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
   };
 
   const [merchantName, setMerchantName] = useState<string>(scanData.merchantName || '');
-  const [date, setDate] = useState<string>(scanData.date || 'Oct 24, 2026');
+  const [date, setDate] = useState<string>(displayDate(scanData.date || ''));
   const [amountStr, setAmountStr] = useState<string>(
-    scanData.amount > 0 ? `${scanData.amount.toLocaleString()} VND` : ''
+    scanData.amount > 0 ? scanData.amount.toLocaleString('vi-VN') : ''
   );
   const [category, setCategory] = useState<ExpenseCategory>(
     scanData.category || 'FOOD'
   );
-  const [selectedFriends, setSelectedFriends] = useState<string[]>([
-    'Lâm',
-    'Tú',
-    'Đức',
-  ]);
-  const [showRawText, setShowRawText] = useState<boolean>(false);
-  const [isSaving, setIsSaving] = useState<boolean>(false);
-
-  // Available friends matching screenshot
-  const allFriends = ['Lâm', 'Tú', 'Đức', 'Việt', 'Minh Anh'];
+  const allFriends = activeTrip?.joinedMemberUids ?? [];
+  const [selectedFriends, setSelectedFriends] = useState<string[]>(original?.splitMemberUids.filter(id => allFriends.includes(id)) ?? allFriends);
+  const [showRawText, setShowRawText] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
 
   const toggleFriend = (friend: string) => {
     if (selectedFriends.includes(friend)) {
@@ -89,12 +87,23 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
       return;
     }
     const val = parseInt(digitsOnly, 10);
-    setAmountStr(`${val.toLocaleString()} VND`);
+    setAmountStr(val.toLocaleString('vi-VN'));
   };
 
   const numericAmount = parseInt(amountStr.replace(/[^\d]/g, ''), 10) || 0;
 
+  const shares = splitBill(numericAmount, selectedFriends);
+
   const handleSave = async () => {
+    if (saving.current) return;
+    if ((editId && !original) || !originalId || originalId !== scanTripId || originalId !== activeTrip?.id || !selectedFriends.length) {
+      Alert.alert('Chọn lại chuyến đi', 'Hãy mở chuyến cần lưu và quét lại hóa đơn.');
+      return;
+    }
+    if (!date.trim()) {
+      Alert.alert('Thiếu ngày', 'Vui lòng nhập ngày thực tế trên hóa đơn.');
+      return;
+    }
     if (!merchantName.trim()) {
       Alert.alert('Thiếu thông tin', 'Vui lòng nhập tên cửa hàng / địa điểm chi tiêu.');
       return;
@@ -105,25 +114,23 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
       return;
     }
 
+    saving.current = true;
     setIsSaving(true);
     try {
       await addExpense({
-        tripId: 'trip_danang_hoian_01',
+        tripId: originalId,
         merchantName: merchantName.trim(),
-        date: date.trim() || 'Oct 24, 2026',
+        date: date.trim(),
         amount: numericAmount,
         category,
-        isFromOCR: true,
+        isFromOCR: !manual && !!scanData.rawText,
         splitMemberUids: selectedFriends,
-        receiptImageUrl: scanData.imageUri,
-      });
+        ...(scanData.imageUri?.startsWith('https://') ? { receiptImageUrl: scanData.imageUri } : {}),
+      }, editId);
 
-      setIsSaving(false);
       Alert.alert(
         'Đã lưu thành công! 🎉',
-        `Khoản chi "${merchantName}" (${numericAmount.toLocaleString()} VND) đã được ghi nhận vào chuyến đi.\nMỗi bạn chi trả: ${Math.round(
-          numericAmount / selectedFriends.length
-        ).toLocaleString()} VND.`,
+        `Khoản chi "${merchantName}" (${numericAmount.toLocaleString('vi-VN')} ₫) đã được ghi nhận vào chuyến đi. Chia cho ${selectedFriends.length} người.`,
         [
           {
             text: 'OK',
@@ -133,40 +140,29 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
           },
         ]
       );
-    } catch {
+    } catch (error) {
+      saving.current = false;
       setIsSaving(false);
-      Alert.alert('Lỗi', 'Không thể lưu khoản chi.');
+      Alert.alert('Không thể lưu khoản chi', error instanceof Error && error.message.startsWith('Kiểm tra') ? 'Nhập ngày hợp lệ (ngày/tháng/năm) và số tiền dương.' : 'Vui lòng thử lại.');
     }
   };
 
-  const confidencePercent = Math.round((scanData.confidence || 0.95) * 100);
+  const confidencePercent = Math.round((scanData.confidence || 0) * 100);
 
   return (
     <View style={styles.screenContainer}>
-      <ScrollView style={styles.scrollArea} showsVerticalScrollIndicator={false}>
-        {/* TOP BAR WITH SAFE NOTCH INSET */}
-        <View style={[styles.topBar, { paddingTop: topInset + 6 }]}>
-          <TouchableOpacity
-            onPress={onRetake}
-            style={styles.retakeBtn}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          >
-            <Text style={styles.retakeText}>← Retake</Text>
-          </TouchableOpacity>
-
-          <Text style={styles.screenTitle}>OCR Expense Review</Text>
-
-          <View style={styles.verifiedBadgeRow}>
-            <Text style={styles.verifiedText}>Verified</Text>
-            <Text style={styles.confidenceText}>({confidencePercent}%)</Text>
-          </View>
-        </View>
-
+      <ScrollView keyboardShouldPersistTaps="handled" style={styles.scrollArea} showsVerticalScrollIndicator={false}>
         <View style={styles.contentPadding}>
+          <FormHeader
+            title={editId ? 'Sửa khoản chi' : manual ? 'Thêm chi phí' : 'Kiểm tra hóa đơn'}
+            onBack={manual ? goBack : onRetake ?? goBack}
+            backLabel={manual ? 'Quay lại' : 'Quét lại'}
+            detail={manual ? undefined : 'Độ tin cậy ' + confidencePercent + '%'}
+          />
           {/* BANNER: EXTRACTED FROM RECEIPT PHOTO */}
           <View style={styles.alertBanner}>
             <Text style={styles.alertBannerText}>
-              ✓ Extracted from receipt photo. Review or edit fields before saving.
+              Chuyến đi: {activeTrip?.title ?? 'Chưa chọn'} · Kiểm tra thông tin trước khi lưu.
             </Text>
           </View>
 
@@ -179,7 +175,7 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
               />
               <View style={styles.photoInfoColumn}>
                 <Text style={styles.photoInfoTitle}>Ảnh hóa đơn chụp thực tế</Text>
-                <Text style={styles.photoInfoSub}>Đã phân tích bằng AI OCR</Text>
+                <Text style={styles.photoInfoSub}>Đã đọc từ ảnh hóa đơn</Text>
               </View>
             </View>
           )}
@@ -188,82 +184,61 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
           <View style={styles.formCard}>
             {/* MERCHANT NAME */}
             <View style={styles.fieldBlock}>
-              <Text style={styles.fieldLabel}>MERCHANT NAME</Text>
+              <Text style={styles.fieldLabel}>TÊN KHOẢN CHI</Text>
               <TextInput
                 style={styles.inputBoxBold}
                 value={merchantName}
                 onChangeText={setMerchantName}
                 placeholder="Tên quán / Nhà hàng / Dịch vụ"
-                placeholderTextColor="#94A3B8"
+                placeholderTextColor={palette.slate[500]}
               />
             </View>
 
             {/* DATE & AMOUNT (2 COLUMNS) */}
             <View style={styles.twoColRow}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.fieldLabel}>DATE</Text>
+                <Text style={styles.fieldLabel}>NGÀY</Text>
                 <TextInput
                   style={styles.inputBox}
                   value={date}
                   onChangeText={setDate}
-                  placeholder="Oct 24, 2026"
-                  placeholderTextColor="#94A3B8"
+                  placeholder="ngày/tháng/năm"
+                  placeholderTextColor={palette.slate[500]}
                 />
               </View>
 
               <View style={{ flex: 1 }}>
-                <Text style={styles.fieldLabel}>AMOUNT</Text>
+                <Text style={styles.fieldLabel}>SỐ TIỀN (₫)</Text>
                 <TextInput
                   style={[styles.inputBox, styles.amountInputHighlight]}
                   value={amountStr}
                   onChangeText={handleAmountChange}
                   keyboardType="numeric"
-                  placeholder="185,000 VND"
-                  placeholderTextColor="#94A3B8"
+                  placeholder="185.000"
+                  placeholderTextColor={palette.slate[500]}
                 />
               </View>
             </View>
 
             {/* EXPENSE CATEGORY DROPDOWN */}
             <View style={styles.fieldBlock}>
-              <Text style={styles.fieldLabel}>EXPENSE CATEGORY</Text>
-              <TouchableOpacity
-                style={styles.dropdownBox}
-                onPress={() => {
-                  const catList: ExpenseCategory[] = [
-                    'FOOD',
-                    'HOMESTAY',
-                    'TRANSPORT',
-                    'ENTERTAINMENT',
-                    'OTHER',
-                  ];
-                  const currentIdx = catList.indexOf(category);
-                  const nextCat = catList[(currentIdx + 1) % catList.length];
-                  setCategory(nextCat);
-                }}
-                activeOpacity={0.8}
-              >
-                <View style={styles.dropdownInnerRow}>
-                  {category === 'FOOD' && <CoffeeIcon size={16} color="#0D9488" />}
-                  {category === 'HOMESTAY' && <HomeIcon size={16} color="#0D9488" />}
-                  {category === 'TRANSPORT' && <MotorbikeIcon size={16} color="#0D9488" />}
-                  {category === 'ENTERTAINMENT' && <TicketIcon size={16} color="#0D9488" />}
-                  {category === 'OTHER' && <ReceiptIcon size={16} color="#0D9488" />}
-                  <Text style={styles.dropdownText}>
-                    {category === 'FOOD' && 'Food & Drink'}
-                    {category === 'HOMESTAY' && 'Homestay & Hotel'}
-                    {category === 'TRANSPORT' && 'Transport'}
-                    {category === 'ENTERTAINMENT' && 'Entertainment'}
-                    {category === 'OTHER' && 'Other'}
-                  </Text>
-                  <Text style={styles.dropdownArrow}>▾</Text>
-                </View>
-              </TouchableOpacity>
+              <Text style={styles.fieldLabel}>DANH MỤC</Text>
+              <View style={styles.splitChipsRow}>
+                {(Object.keys(categories) as ExpenseCategory[]).map(key => (
+                  <TouchableOpacity key={key} onPress={() => setCategory(key)}
+                    accessibilityState={{ selected: key === category }}
+                    style={[styles.splitChip, key === category ? styles.splitChipActive : styles.splitChipInactive]}>
+                    <Text style={[styles.splitChipText, key === category ? styles.splitChipTextActive : styles.splitChipTextInactive]}>
+                      {categories[key]}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
             </View>
 
             {/* SPLIT WITH FRIENDS */}
             <View style={styles.fieldBlock}>
-              <Text style={styles.fieldLabel}>SPLIT WITH FRIENDS</Text>
+              <Text style={styles.fieldLabel}>CHIA ĐỀU CHO</Text>
               <View style={styles.splitChipsRow}>
                 {allFriends.map((friend) => {
                   const isChecked = selectedFriends.includes(friend);
@@ -285,7 +260,8 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
                             : styles.splitChipTextInactive,
                         ]}
                       >
-                        {isChecked ? `✓ ${friend}` : `+ ${friend}`}
+                        {isChecked ? '✓ ' : '+ '}{friend === user?.uid ? 'Bạn' : friend}
+                        {isChecked && numericAmount > 0 ? ' · ' + money(shares[friend]) : ''}
                       </Text>
                     </TouchableOpacity>
                   );
@@ -302,7 +278,7 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
                   activeOpacity={0.7}
                 >
                   <Text style={styles.rawTextToggleTitle}>
-                    {showRawText ? '▾ Ẩn văn bản OCR gốc' : '▸ Xem chi tiết văn bản AI OCR đã đọc'}
+                    {showRawText ? '▾ Ẩn nội dung gốc' : '▸ Xem nội dung đã đọc'}
                   </Text>
                 </TouchableOpacity>
 
@@ -322,7 +298,7 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
               activeOpacity={0.85}
             >
               <Text style={styles.saveTealButtonText}>
-                {isSaving ? 'Đang lưu...' : 'Save Expense to Trip'}
+                {isSaving ? 'Đang lưu...' : 'Lưu chi phí'}
               </Text>
             </TouchableOpacity>
           </View>
@@ -330,7 +306,6 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
       </ScrollView>
 
       {/* BOTTOM NAV BAR WITH ICONS */}
-      <BottomNavBar activeTab="trips" onTabPress={onNavTabPress} />
     </View>
   );
 };
@@ -338,49 +313,11 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
 const styles = StyleSheet.create({
   screenContainer: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: palette.common.white,
     justifyContent: 'space-between',
   },
   scrollArea: {
     flex: 1,
-  },
-  topBar: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
-  },
-  retakeBtn: {
-    paddingVertical: 4,
-  },
-  retakeText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#0F172A',
-  },
-  screenTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#0F172A',
-  },
-  verifiedBadgeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  verifiedText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#0D9488', // Teal 600
-  },
-  confidenceText: {
-    fontSize: 10,
-    fontWeight: '600',
-    color: '#0D9488',
   },
   contentPadding: {
     padding: 16,
@@ -395,26 +332,26 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
   },
   alertBannerText: {
-    fontSize: 11.5,
-    color: '#0D9488',
+    fontSize: 12,
+    color: palette.teal[700],
     fontWeight: '500',
     lineHeight: 17,
   },
   photoPreviewCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F8FAFC',
+    backgroundColor: palette.slate[50],
     borderRadius: 12,
     padding: 8,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: palette.slate[200],
     gap: 12,
   },
   photoThumbnail: {
     width: 48,
     height: 48,
     borderRadius: 8,
-    backgroundColor: '#E2E8F0',
+    backgroundColor: palette.slate[200],
   },
   photoInfoColumn: {
     flex: 1,
@@ -422,11 +359,11 @@ const styles = StyleSheet.create({
   photoInfoTitle: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#0F172A',
+    color: palette.slate[900],
   },
   photoInfoSub: {
-    fontSize: 10,
-    color: '#64748B',
+    fontSize: 12,
+    color: palette.slate[500],
     marginTop: 2,
   },
   formCard: {
@@ -436,64 +373,41 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   fieldLabel: {
-    fontSize: 10,
+    fontSize: 12,
     fontWeight: '800',
-    color: '#94A3B8',
+    color: palette.slate[500],
     letterSpacing: 0.6,
     textTransform: 'uppercase',
   },
   inputBoxBold: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: palette.slate[50],
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: palette.slate[200],
     borderRadius: 14,
     paddingHorizontal: 14,
     paddingVertical: 11,
     fontSize: 13,
     fontWeight: '700',
-    color: '#0F172A',
+    color: palette.slate[900],
   },
   twoColRow: {
     flexDirection: 'row',
     gap: 12,
   },
   inputBox: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: palette.slate[50],
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: palette.slate[200],
     borderRadius: 14,
     paddingHorizontal: 14,
     paddingVertical: 11,
     fontSize: 12.5,
     fontWeight: '600',
-    color: '#1E293B',
+    color: palette.slate[800],
   },
   amountInputHighlight: {
-    color: '#0D9488',
+    color: palette.teal[700],
     fontWeight: '800',
-  },
-  dropdownBox: {
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-  },
-  dropdownInnerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  dropdownText: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: '#1E293B',
-  },
-  dropdownArrow: {
-    color: '#64748B',
-    fontSize: 13,
-    marginLeft: 'auto',
   },
   splitChipsRow: {
     flexDirection: 'row',
@@ -502,56 +416,57 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   splitChip: {
+    maxWidth: '100%',
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: 20,
   },
   splitChipActive: {
-    backgroundColor: '#CCFBF1', // Teal 100
+    backgroundColor: palette.teal[100], // Teal 100
   },
   splitChipInactive: {
-    backgroundColor: '#F1F5F9',
+    backgroundColor: palette.slate[100],
   },
   splitChipText: {
     fontSize: 12,
     fontWeight: '700',
   },
   splitChipTextActive: {
-    color: '#0F766E', // Teal 700
+    color: palette.teal[700], // Teal 700
   },
   splitChipTextInactive: {
-    color: '#64748B',
+    color: palette.slate[500],
   },
   rawTextContainer: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: palette.slate[50],
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: palette.slate[200],
     overflow: 'hidden',
   },
   rawTextToggleBtn: {
     paddingHorizontal: 12,
     paddingVertical: 10,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: palette.slate[100],
   },
   rawTextToggleTitle: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
-    color: '#475569',
+    color: palette.slate[600],
   },
   rawTextBox: {
     padding: 12,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: palette.common.white,
     maxHeight: 140,
   },
   rawTextContent: {
-    fontSize: 10.5,
-    color: '#334155',
+    fontSize: 12,
+    color: palette.slate[700],
     fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
     lineHeight: 16,
   },
   saveTealButton: {
-    backgroundColor: '#0D9488', // Exact teal button from design
+    backgroundColor: palette.teal[700], // Exact teal button from design
     paddingVertical: 14,
     borderRadius: 16,
     alignItems: 'center',

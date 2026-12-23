@@ -1,3 +1,5 @@
+import { displayDate } from '@/core/utils/display';
+import { destinationLabel } from '../explore/destinations';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   View,
@@ -9,11 +11,8 @@ import {
   RefreshControl,
   ActivityIndicator,
   Alert,
-  Platform,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { palette, typography, radii, spacing, shadows } from '@/core/theme';
-import { BottomNavBar, BottomNavTab } from '@/presentation/components/common/BottomNavBar';
 import {
   PinIcon,
   HeartIcon,
@@ -27,7 +26,6 @@ import { TravelPost } from '@/domain/entities/post';
 
 interface HomeFeedScreenProps {
   onViewActiveTrip?: () => void;
-  onNavTabPress?: (tab: BottomNavTab) => void;
 }
 
 /**
@@ -36,10 +34,7 @@ interface HomeFeedScreenProps {
  */
 export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
   onViewActiveTrip,
-  onNavTabPress,
 }) => {
-  const insets = useSafeAreaInsets();
-  const topInset = Math.max(insets.top, Platform.OS === 'ios' ? 44 : 20);
 
   const { navigate } = useAppNavigation();
   const { activeTrip } = useTripStore();
@@ -48,6 +43,8 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
     commentsByPost,
     likedPostIds,
     pendingCount,
+    pausedCount,
+    isSyncing,
     isOnline,
     isLoading,
     isRefreshing,
@@ -70,13 +67,13 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
     void loadFeed({ silent: true });
   }, [loadFeed]);
 
-  const handleSyncNow = useCallback(async () => {
-    const result = await syncPending();
+  const handleSyncNow = useCallback(async (paused: boolean) => {
+    const result = await syncPending(paused);
+    if (!result) return;
     Alert.alert(
       'Đồng bộ dữ liệu',
-      result.pushed > 0
-        ? `Đã đẩy ${result.pushed} mục lên Firebase Firestore.`
-        : 'Chưa có mục nào đồng bộ được. Kiểm tra kết nối mạng và thử lại.'
+      `Đã gửi ${result.pushed} mục.` +
+        (result.failed ? ` Còn ${result.failed} mục gửi lỗi, dữ liệu vẫn được giữ trên máy.` : '')
     );
   }, [syncPending]);
 
@@ -89,8 +86,8 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
   );
 
   const activeTripLabel = activeTrip
-    ? `ACTIVE TRIP • ${activeTrip.startDate.toUpperCase()}`
-    : 'ACTIVE TRIP';
+    ? `Chuyến đang mở · ${displayDate(activeTrip.startDate)}`
+    : 'Chuyến đang mở';
 
   return (
     <View style={styles.screenContainer}>
@@ -101,17 +98,17 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
           <RefreshControl
             refreshing={isRefreshing}
             onRefresh={handleRefresh}
-            tintColor={palette.teal[600]}
+            tintColor={palette.teal[700]}
           />
         }
       >
         {/* TOP BRAND BAR WITH SAFE NOTCH INSET */}
-        <View style={[styles.topBrandBar, { paddingTop: topInset + 6 }]}>
+        <View style={[styles.topBrandBar, { paddingTop: 12 }]}>
           <View style={styles.brandTitleRow}>
             <View style={styles.logoBadge}>
               <Text style={styles.logoBadgeText}>T</Text>
             </View>
-            <Text style={styles.brandTitleText}>TripMate</Text>
+            <Text style={styles.brandTitleText}>TravelSofaka</Text>
           </View>
 
           <TouchableOpacity
@@ -119,7 +116,7 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
             onPress={() => navigate('CREATE_POST')}
             activeOpacity={0.8}
           >
-            <Text style={styles.createPostBtnText}>+ Create Post</Text>
+            <Text style={styles.createPostBtnText}>+ Viết bài</Text>
           </TouchableOpacity>
         </View>
 
@@ -128,16 +125,31 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
           {(!isOnline || pendingCount > 0) && (
             <TouchableOpacity
               style={styles.syncBanner}
-              onPress={handleSyncNow}
+              disabled={!isOnline || isSyncing || !pendingCount}
+              onPress={() => void handleSyncNow(false)}
               activeOpacity={0.85}
             >
               <View style={styles.syncDot} />
               <Text style={styles.syncText}>
                 {isOnline
-                  ? `${pendingCount} mục chờ đồng bộ lên Firestore`
+                  ? `${pendingCount} mục chờ đồng bộ`
                   : `Ngoại tuyến • ${pendingCount} mục đang chờ`}
               </Text>
-              <Text style={styles.syncAction}>Đồng bộ ↻</Text>
+              {isOnline && <Text style={styles.syncAction}>{isSyncing ? 'Đang gửi…' : 'Đồng bộ ↻'}</Text>}
+            </TouchableOpacity>
+          )}
+
+          {pausedCount > 0 && (
+            <TouchableOpacity
+              style={[styles.syncBanner, { marginTop: 6 }]}
+              accessibilityRole="button"
+              disabled={!isOnline || isSyncing}
+              onPress={() => void handleSyncNow(true)}
+            >
+              <Text style={styles.syncText}>{pausedCount} mục tạm dừng sau 5 lần lỗi</Text>
+              <Text style={styles.syncAction}>
+                {!isOnline ? 'Cần kết nối mạng' : isSyncing ? 'Đang gửi…' : 'Thử lại'}
+              </Text>
             </TouchableOpacity>
           )}
 
@@ -160,7 +172,7 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
                   onPress={onViewActiveTrip}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 >
-                  <Text style={styles.viewTripText}>View →</Text>
+                  <Text style={styles.viewTripText}>Xem →</Text>
                 </TouchableOpacity>
               </View>
 
@@ -171,7 +183,7 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
           {/* DANH SÁCH BÀI ĐĂNG */}
           {isLoading && posts.length === 0 ? (
             <View style={styles.loadingBox}>
-              <ActivityIndicator color={palette.teal[600]} />
+              <ActivityIndicator color={palette.teal[700]} />
               <Text style={styles.loadingText}>Đang tải bảng tin…</Text>
             </View>
           ) : posts.length === 0 ? (
@@ -190,9 +202,9 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
                     <View style={{ flex: 1 }}>
                       <Text style={styles.authorName}>{post.authorName}</Text>
                       <View style={styles.locationRow}>
-                        <PinIcon size={12} color={palette.teal[600]} />
+                        <PinIcon size={12} color={palette.teal[700]} />
                         <Text style={styles.locationText}>
-                          {post.destinationTag.replace('📍 ', '')}
+                          {destinationLabel(post.destinationTag)}
                         </Text>
                       </View>
                     </View>
@@ -214,20 +226,21 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
                     <View style={styles.engagementLeft}>
                       <TouchableOpacity
                         style={styles.statBtn}
+                        disabled={post.isSynced === false}
                         onPress={() => void toggleLike(post.id)}
                       >
                         <HeartIcon
                           size={14}
-                          color={isLiked ? palette.coral[500] : palette.slate[400]}
+                          color={isLiked ? palette.coral[800] : palette.slate[400]}
                         />
                         <Text style={[styles.statText, isLiked && styles.statTextLiked]}>
-                          {post.likesCount} Likes
+                          {post.likesCount} lượt thích
                         </Text>
                       </TouchableOpacity>
 
-                      <TouchableOpacity style={styles.statBtn} onPress={() => openComments(post)}>
+                      <TouchableOpacity style={styles.statBtn} disabled={post.isSynced === false} onPress={() => openComments(post)}>
                         <CommentIcon size={14} color={palette.slate[500]} />
-                        <Text style={styles.statText}>{post.commentsCount} Comments</Text>
+                        <Text style={styles.statText}>{post.commentsCount} bình luận</Text>
                       </TouchableOpacity>
                     </View>
 
@@ -239,7 +252,7 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
                         })
                       }
                     >
-                      <Text style={styles.viewPlaceText}>View Place →</Text>
+                      <Text style={styles.viewPlaceText}>Địa điểm →</Text>
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -250,15 +263,15 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
       </ScrollView>
 
       {/* BOTTOM NAV BAR */}
-      <BottomNavBar activeTab="home" onTabPress={onNavTabPress} />
 
       {/* COMMENT SHEET */}
       <CommentSheet
+        key={commentTarget?.id}
         post={commentTarget}
         comments={commentTarget ? commentsByPost[commentTarget.id] ?? [] : []}
         onClose={() => setCommentTarget(null)}
         onSubmit={async (body) => {
-          if (commentTarget) await addComment(commentTarget.id, body);
+          return commentTarget ? addComment(commentTarget.id, body) : false;
         }}
       />
     </View>
@@ -275,6 +288,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   topBrandBar: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
@@ -291,7 +305,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: palette.teal[600],
+    backgroundColor: palette.teal[700],
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -306,7 +320,7 @@ const styles = StyleSheet.create({
     color: palette.slate[900],
   },
   createPostBtn: {
-    backgroundColor: palette.coral[500],
+    backgroundColor: palette.coral[800],
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: 20,
@@ -337,18 +351,18 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: '#F59E0B',
+    backgroundColor: palette.amber[500],
   },
   syncText: {
     flex: 1,
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
     color: '#92400E',
   },
   syncAction: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '800',
-    color: palette.teal[600],
+    color: palette.teal[700],
   },
   errorBanner: {
     backgroundColor: '#FEF2F2',
@@ -359,18 +373,19 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
   },
   errorText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '600',
     color: '#B91C1C',
   },
   activeTripCard: {
-    backgroundColor: palette.teal[600],
+    backgroundColor: palette.teal[700],
     borderRadius: 18,
     padding: 16,
     gap: 10,
     ...shadows.sm,
   },
   activeTripTopRow: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
@@ -383,7 +398,7 @@ const styles = StyleSheet.create({
   },
   activeTripPillText: {
     color: palette.common.white,
-    fontSize: 9.5,
+    fontSize: 12,
     fontWeight: '800',
     letterSpacing: 0.5,
   },
@@ -459,16 +474,16 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
   locationText: {
-    fontSize: 10.5,
-    color: palette.teal[600],
+    fontSize: 12,
+    color: palette.teal[700],
     fontWeight: '600',
   },
   timeAgoText: {
-    fontSize: 11,
-    color: palette.slate[400],
+    fontSize: 12,
+    color: palette.slate[500],
   },
   pendingTag: {
-    fontSize: 9.5,
+    fontSize: 12,
     fontWeight: '800',
     color: '#B45309',
     backgroundColor: '#FEF3C7',
@@ -488,6 +503,7 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   engagementRow: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
@@ -496,26 +512,28 @@ const styles = StyleSheet.create({
     borderTopColor: palette.slate[50],
   },
   engagementLeft: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     gap: 14,
   },
   statBtn: {
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
   },
   statText: {
-    fontSize: 11.5,
+    fontSize: 12,
     color: palette.slate[500],
     fontWeight: '600',
   },
   statTextLiked: {
-    color: palette.coral[500],
+    color: palette.coral[800],
     fontWeight: '700',
   },
   viewPlaceText: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '700',
-    color: palette.teal[600],
+    color: palette.teal[700],
   },
 });

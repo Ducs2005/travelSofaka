@@ -1,5 +1,6 @@
 import {
   collection,
+  documentId, getDocsFromServer, writeBatch, deleteDoc, limit,
   doc,
   getDocs,
   getDoc,
@@ -12,7 +13,7 @@ import {
   serverTimestamp,
   Timestamp,
 } from 'firebase/firestore';
-import { db } from '@/core/firebase/firebaseConfig';
+import { auth, db } from '@/core/firebase/firebaseConfig';
 import { TripPlan } from '@/domain/entities/trip';
 import { Activity } from '@/domain/entities/activity';
 
@@ -77,7 +78,35 @@ export class TripRemoteDataSource {
     await updateDoc(tripRef, { activities: [...existing, ...activities] });
   }
 
-  /** Lưu toàn bộ trip (upsert) — dùng khi sync từ local lên */
+  async deleteTrip(id: string, creatorUid: string) {
+    const requireOwner = () => {
+      if (!creatorUid || auth.currentUser?.uid !== creatorUid) throw Error('Cần đăng nhập bằng tài khoản chủ chuyến.');
+    };
+    requireOwner();
+    const owned = await getDocsFromServer(query(this.col,
+      where('creatorUid', '==', creatorUid), where(documentId(), '==', id)));
+    if (owned.empty) return;
+    // Remove children first, while membership rules still allow access.
+    const trip = doc(this.col, id);
+    const children = [
+      query(collection(db, 'expenses'), where('tripId', '==', id), limit(100)),
+      query(collection(trip, 'activities'), limit(100)),
+    ];
+    for (const source of children) {
+      for (;;) {
+        const page = await getDocsFromServer(source);
+        if (page.empty) break;
+        const batch = writeBatch(db);
+        page.forEach(item => batch.delete(item.ref));
+        requireOwner();
+        await batch.commit();
+        if (page.size < 100) break;
+      }
+    }
+    requireOwner();
+    await deleteDoc(trip);
+  }
+
   async upsertTrip(trip: TripPlan): Promise<void> {
     const { id, ...rest } = trip;
     await setDoc(doc(this.col, id), { ...rest, isSynced: true }, { merge: true });

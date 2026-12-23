@@ -23,7 +23,7 @@ export const Badge: React.FC<BadgeProps> = ({
     switch (variant) {
       case 'coral':
         return {
-          backgroundColor: palette.coral[500],
+          backgroundColor: palette.coral[800],
         };
       case 'amber':
         return {
@@ -62,7 +62,7 @@ export const Badge: React.FC<BadgeProps> = ({
         };
       case 'outlined':
         return {
-          color: palette.teal[600],
+          color: palette.teal[700],
           fontWeight: typography.fontWeights.bold,
         };
       case 'teal':

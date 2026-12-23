@@ -1,4 +1,4 @@
-import { getDatabase } from './database';
+import { getDatabase, writeTransaction } from './database';
 import { TravelPost } from '@/domain/entities/post';
 import { formatRelativeTime } from '@/core/utils/relativeTime';
 
@@ -36,16 +36,26 @@ function rowToPost(row: PostCacheRow): TravelPost {
 
 /** Đọc/ghi bảng posts_cache — bộ đệm bảng tin cho chế độ ngoại tuyến */
 export class PostLocalDataSource {
-  async getCachedPosts(): Promise<TravelPost[]> {
+  async getByAuthor(uid: string): Promise<TravelPost[]> {
     const db = await getDatabase();
     const rows = await db.getAllAsync<PostCacheRow>(
-      'SELECT * FROM posts_cache ORDER BY created_at DESC'
+      'SELECT * FROM posts_cache WHERE author_uid = ? ORDER BY created_at DESC', [uid]
     );
     return rows.map(rowToPost);
   }
 
-  async savePost(post: TravelPost): Promise<void> {
+  async getCachedPosts(uid: string): Promise<TravelPost[]> {
     const db = await getDatabase();
+    const rows = await db.getAllAsync<PostCacheRow>(
+      `SELECT * FROM posts_cache
+       WHERE (is_synced=1 AND image_url LIKE 'https://%') OR author_uid=?
+       ORDER BY created_at DESC`, [uid]
+    );
+    return rows.map(rowToPost);
+  }
+
+  async savePost(post: TravelPost, tx?: Awaited<ReturnType<typeof getDatabase>>): Promise<void> {
+    const db = tx ?? await getDatabase();
     await db.runAsync(
       `INSERT OR REPLACE INTO posts_cache
       (id, author_uid, author_name, author_avatar, destination_tag, caption, image_url, likes_count, comments_count, time_ago, created_at, is_synced)
@@ -73,9 +83,30 @@ export class PostLocalDataSource {
     }
   }
 
-  async markSynced(postId: string): Promise<void> {
+  async likedIds(uid: string) {
     const db = await getDatabase();
-    await db.runAsync('UPDATE posts_cache SET is_synced = 1 WHERE id = ?', [postId]);
+    const rows = await db.getAllAsync<{ post_id: string }>('SELECT post_id FROM post_likes WHERE uid=?', [uid]);
+    return rows.map(row => row.post_id);
+  }
+
+  async withPendingLikes(posts: TravelPost[], uid: string) {
+    const db = await getDatabase();
+    const rows = await db.getAllAsync<{ post_id: string; delta: number }>(
+      `SELECT json_extract(payload_json, '$.id') AS post_id,
+              SUM(json_extract(payload_json, '$.delta')) AS delta
+       FROM sync_queue WHERE owner_uid=? AND table_name='posts' AND action='UPDATE'
+       GROUP BY post_id`, [uid]);
+    const deltas = new Map(rows.map(row => [row.post_id, row.delta]));
+    return posts.map(post => ({
+      ...post, likesCount: Math.max(0, post.likesCount + (deltas.get(post.id) ?? 0)),
+    }));
+  }
+
+  async markSynced(postId: string, imageUrl: string, queueId: string) {
+    await writeTransaction(async tx => {
+      await tx.runAsync('UPDATE posts_cache SET image_url=?, is_synced=1 WHERE id=?', [imageUrl, postId]);
+      await tx.runAsync('DELETE FROM sync_queue WHERE id=?', [queueId]);
+    });
   }
 
   async deletePost(postId: string): Promise<void> {

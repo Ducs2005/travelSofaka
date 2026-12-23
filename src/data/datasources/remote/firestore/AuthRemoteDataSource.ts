@@ -1,6 +1,7 @@
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
+  sendPasswordResetEmail,
   signOut,
   updateProfile,
   onAuthStateChanged,
@@ -61,6 +62,10 @@ export class AuthRemoteDataSource {
     return profile;
   }
 
+  async requestPasswordReset(email: string): Promise<void> {
+    await sendPasswordResetEmail(auth, email);
+  }
+
   /** Đăng xuất */
   async logout(): Promise<void> {
     await signOut(auth);
@@ -92,7 +97,7 @@ export class AuthRemoteDataSource {
   /** Cập nhật profile */
   async updateProfile(uid: string, profile: Partial<UserProfile>): Promise<void> {
     await updateDoc(doc(db, 'users', uid), profile as Record<string, unknown>);
-    if (profile.displayName && auth.currentUser) {
+    if (profile.displayName && auth.currentUser?.uid === uid) {
       await updateProfile(auth.currentUser, { displayName: profile.displayName });
     }
   }
