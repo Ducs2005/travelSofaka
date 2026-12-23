@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -10,7 +10,7 @@ import {
   Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { palette, typography, radii, spacing, shadows } from '@/core/theme';
+import { shadows } from '@/core/theme';
 import { BottomNavBar, BottomNavTab } from '@/presentation/components/common/BottomNavBar';
 import {
   ReceiptIcon,
@@ -20,6 +20,7 @@ import {
   ShareIcon,
 } from '@/presentation/components/common/MonochromeIcons';
 import { useExpenseStore } from '@/presentation/stores/expenseStore';
+import { useTripStore } from '@/presentation/stores/tripStore';
 
 interface TripDetailsExpenseScreenProps {
   onScanReceipt?: () => void;
@@ -34,14 +35,24 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
 }) => {
   const insets = useSafeAreaInsets();
   const topInset = Math.max(insets.top, Platform.OS === 'ios' ? 44 : 20);
+  const activeTrip = useTripStore((state) => state.activeTrip);
+  const tripId = activeTrip?.id;
 
   const {
     expenses,
     totalBudget,
     totalSpent,
+    remainingBudget,
     budgetUsagePercentage,
     budgetStatusColor,
+    isLoading,
+    loadError,
+    loadTripExpenses,
   } = useExpenseStore();
+
+  useEffect(() => {
+    if (tripId) void loadTripExpenses(tripId);
+  }, [tripId, loadTripExpenses]);
 
   const [shareSuccess, setShareSuccess] = useState(false);
 
@@ -107,10 +118,10 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
 
             {/* Title & Metadata on Image */}
             <View style={styles.heroBottomContent}>
-              <Text style={styles.heroTitle}>Da Nang – Hoi An Summer Squad</Text>
-              <Text style={styles.heroSubtitle}>
-                Oct 24 – Oct 26 • 4 Friends Joined
-              </Text>
+              <Text style={styles.heroTitle}>{activeTrip?.title ?? 'Chưa chọn chuyến đi'}</Text>
+              {activeTrip && (
+                <Text style={styles.heroSubtitle}>{activeTrip.startDate} – {activeTrip.endDate}</Text>
+              )}
             </View>
           </View>
         </View>
@@ -123,16 +134,20 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
               <View style={{ flex: 1 }}>
                 <Text style={styles.overlineLabel}>GROUP EXPENSE SUMMARY</Text>
                 <Text style={styles.spentAmountText}>
-                  {totalSpent.toLocaleString()} VND
+                  {totalSpent.toLocaleString('vi-VN')} đ
                 </Text>
                 <Text style={styles.budgetText}>
-                  of {totalBudget.toLocaleString()} VND budget
+                  Ngân sách {totalBudget.toLocaleString('vi-VN')} đ
+                </Text>
+                <Text style={styles.budgetText}>
+                  Còn lại {remainingBudget.toLocaleString('vi-VN')} đ
                 </Text>
               </View>
 
               <TouchableOpacity
-                style={styles.coralScanBtn}
+                style={[styles.coralScanBtn, !tripId && styles.disabledButton]}
                 onPress={onScanReceipt}
+                disabled={!tripId}
                 activeOpacity={0.85}
               >
                 <Text style={styles.coralScanBtnText}>Scan Receipt</Text>
@@ -145,7 +160,7 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
                 style={[
                   styles.progressBarFill,
                   {
-                    width: `${Math.min(100, Math.max(4, budgetUsagePercentage))}%`,
+                    width: `${Math.min(100, budgetUsagePercentage)}%`,
                     backgroundColor: budgetStatusColor || '#0D9488',
                   },
                 ]}
@@ -154,6 +169,17 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
 
             {/* Recent Expenses List with Clean Monochrome Icons */}
             <View style={styles.expensesList}>
+              {isLoading && <Text style={styles.budgetText}>Đang tải chi phí...</Text>}
+              {loadError && tripId && (
+                <TouchableOpacity onPress={() => void loadTripExpenses(tripId)}>
+                  <Text style={styles.budgetText}>Không thể tải chi phí. Chạm để thử lại.</Text>
+                </TouchableOpacity>
+              )}
+              {!isLoading && !loadError && expenses.length === 0 && (
+                <Text style={styles.budgetText}>
+                  {tripId ? 'Chưa có khoản chi.' : 'Vui lòng chọn chuyến đi để quét hóa đơn.'}
+                </Text>
+              )}
               {expenses.slice(0, 3).map((item) => (
                 <View key={item.id} style={styles.expenseItemRow}>
                   <View style={styles.expenseLeft}>
@@ -169,7 +195,7 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
                       item.isFromOCR && styles.ocrAmountHighlight,
                     ]}
                   >
-                    {item.amount.toLocaleString()} VND
+                    {item.amount.toLocaleString('vi-VN')} đ
                   </Text>
                 </View>
               ))}
@@ -177,23 +203,15 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
           </View>
 
           {/* CARD 2: DAILY SCHEDULE */}
-          <View style={styles.card}>
+          {activeTrip && activeTrip.activities.length > 0 && <View style={styles.card}>
             <Text style={styles.dailyScheduleTitle}>Daily Schedule</Text>
-
-            <View style={styles.scheduleSection}>
-              <Text style={styles.dayHeaderTeal}>DAY 1 • DA NANG</Text>
-              <Text style={styles.activityDesc}>
-                09:00 AM — My Khe Beach & Specialty Coffee
-              </Text>
-            </View>
-
-            <View style={styles.scheduleSection}>
-              <Text style={styles.dayHeaderCoral}>DAY 2 • HOI AN</Text>
-              <Text style={styles.activityDesc}>
-                07:00 PM — Ancient Town Lantern Boat
-              </Text>
-            </View>
-          </View>
+            {activeTrip.activities.map((activity) => (
+              <View key={activity.id} style={styles.scheduleSection}>
+                <Text style={styles.dayHeaderTeal}>Ngày {activity.dayIndex}</Text>
+                <Text style={styles.activityDesc}>{activity.time} — {activity.title}</Text>
+              </View>
+            ))}
+          </View>}
         </View>
       </ScrollView>
 
@@ -323,6 +341,9 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '800',
   },
+  disabledButton: {
+    opacity: 0.5,
+  },
   progressBarTrack: {
     width: '100%',
     height: 6,
@@ -377,12 +398,6 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '800',
     color: '#0D9488',
-    letterSpacing: 0.5,
-  },
-  dayHeaderCoral: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#FF6B6B',
     letterSpacing: 0.5,
   },
   activityDesc: {

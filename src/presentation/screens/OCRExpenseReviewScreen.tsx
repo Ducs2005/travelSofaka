@@ -11,7 +11,7 @@ import {
   Platform,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { palette, typography, radii, spacing, shadows } from '@/core/theme';
+import { palette, shadows } from '@/core/theme';
 import { BottomNavBar, BottomNavTab } from '@/presentation/components/common/BottomNavBar';
 import {
   CoffeeIcon,
@@ -21,6 +21,8 @@ import {
   ReceiptIcon,
 } from '@/presentation/components/common/MonochromeIcons';
 import { useExpenseStore } from '@/presentation/stores/expenseStore';
+import { useTripStore } from '@/presentation/stores/tripStore';
+import { useAppNavigation } from '@/presentation/navigation/NavigationContext';
 import { OCRScanResult } from '@/domain/repositories/expense_repository';
 import { ExpenseCategory } from '@/domain/entities/expense';
 
@@ -40,107 +42,88 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
   const insets = useSafeAreaInsets();
   const topInset = Math.max(insets.top, Platform.OS === 'ios' ? 44 : 20);
 
-  const { addExpense, latestOCRResult } = useExpenseStore();
+  const { navigate } = useAppNavigation();
+  const { saveReceipt, receiptSession, latestOCRResult, isSavingReceipt } = useExpenseStore();
+  const activeTripId = useTripStore((state) => state.activeTrip?.id);
 
-  const scanData = initialScanResult || latestOCRResult || {
+  const [session] = useState(receiptSession);
+  const [scanData] = useState<OCRScanResult>(() => initialScanResult ?? latestOCRResult ?? {
     merchantName: '',
-    date: new Date().toLocaleDateString('vi-VN'),
+    date: '',
     amount: 0,
     confidence: 0,
-    category: 'FOOD' as ExpenseCategory,
-    rawText: '',
-  };
+  });
 
-  const [merchantName, setMerchantName] = useState<string>(scanData.merchantName || '');
-  const [date, setDate] = useState<string>(scanData.date || 'Oct 24, 2026');
-  const [amountStr, setAmountStr] = useState<string>(
-    scanData.amount > 0 ? `${scanData.amount.toLocaleString()} VND` : ''
+  const canSave = Boolean(session && session === receiptSession &&
+    session.trip.id === activeTripId && latestOCRResult);
+  const allFriends = session?.trip.joinedMemberUids ?? [];
+  const [merchantName, setMerchantName] = useState(scanData.merchantName);
+  const [date, setDate] = useState(scanData.date);
+  const [amountStr, setAmountStr] = useState(
+    scanData.amount > 0 ? scanData.amount.toLocaleString('vi-VN') : ''
   );
-  const [category, setCategory] = useState<ExpenseCategory>(
-    scanData.category || 'FOOD'
-  );
-  const [selectedFriends, setSelectedFriends] = useState<string[]>([
-    'Lâm',
-    'Tú',
-    'Đức',
-  ]);
-  const [showRawText, setShowRawText] = useState<boolean>(false);
-  const [isSaving, setIsSaving] = useState<boolean>(false);
-
-  // Available friends matching screenshot
-  const allFriends = ['Lâm', 'Tú', 'Đức', 'Việt', 'Minh Anh'];
+  const [category, setCategory] = useState<ExpenseCategory>(scanData.category ?? 'OTHER');
+  const [selectedFriends, setSelectedFriends] = useState(() => [...allFriends]);
+  const [showRawText, setShowRawText] = useState(false);
 
   const toggleFriend = (friend: string) => {
-    if (selectedFriends.includes(friend)) {
-      if (selectedFriends.length > 1) {
-        setSelectedFriends(selectedFriends.filter((f) => f !== friend));
-      } else {
-        Alert.alert('Lưu ý', 'Cần ít nhất 1 thành viên chịu chi phí này.');
-      }
-    } else {
-      setSelectedFriends([...selectedFriends, friend]);
-    }
-  };
-
-  const handleAmountChange = (text: string) => {
-    const digitsOnly = text.replace(/[^\d]/g, '');
-    if (!digitsOnly) {
-      setAmountStr('');
+    if (selectedFriends.includes(friend) && selectedFriends.length === 1) {
+      Alert.alert('Lưu ý', 'Cần ít nhất 1 thành viên chịu chi phí này.');
       return;
     }
-    const val = parseInt(digitsOnly, 10);
-    setAmountStr(`${val.toLocaleString()} VND`);
+    setSelectedFriends((members) => members.includes(friend)
+      ? members.filter((member) => member !== friend)
+      : [...members, friend]);
   };
-
-  const numericAmount = parseInt(amountStr.replace(/[^\d]/g, ''), 10) || 0;
 
   const handleSave = async () => {
+    if (!session || !canSave) {
+      Alert.alert('Chọn lại chuyến đi', 'Vui lòng chọn chuyến đi và quét lại hóa đơn.');
+      return;
+    }
+    if (useExpenseStore.getState().isSavingReceipt) return;
+
     if (!merchantName.trim()) {
-      Alert.alert('Thiếu thông tin', 'Vui lòng nhập tên cửa hàng / địa điểm chi tiêu.');
+      Alert.alert('Thiếu thông tin', 'Vui lòng nhập tên nơi chi tiêu.');
+      return;
+    }
+    if (!date.trim()) {
+      Alert.alert('Thiếu ngày hóa đơn', 'Vui lòng nhập ngày thực tế trên hóa đơn.');
       return;
     }
 
-    if (numericAmount <= 0) {
-      Alert.alert('Thiếu số tiền', 'Vui lòng nhập số tiền cho hóa đơn này.');
+    const enteredAmount = amountStr.trim();
+    const validAmount = /^\d+$|^\d{1,3}(?:[.,\s]\d{3})+$/.test(enteredAmount);
+    const amount = validAmount ? Number(enteredAmount.replace(/[.,\s]/g, '')) : NaN;
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      Alert.alert('Số tiền không hợp lệ', 'Vui lòng nhập số tiền VND lớn hơn 0.');
       return;
     }
 
-    setIsSaving(true);
     try {
-      await addExpense({
-        tripId: 'trip_danang_hoian_01',
+      await saveReceipt(session, {
         merchantName: merchantName.trim(),
-        date: date.trim() || 'Oct 24, 2026',
-        amount: numericAmount,
+        date: date.trim(),
+        amount,
         category,
         isFromOCR: true,
         splitMemberUids: selectedFriends,
         receiptImageUrl: scanData.imageUri,
       });
 
-      setIsSaving(false);
-      Alert.alert(
-        'Đã lưu thành công! 🎉',
-        `Khoản chi "${merchantName}" (${numericAmount.toLocaleString()} VND) đã được ghi nhận vào chuyến đi.\nMỗi bạn chi trả: ${Math.round(
-          numericAmount / selectedFriends.length
-        ).toLocaleString()} VND.`,
-        [
-          {
-            text: 'OK',
-            onPress: () => {
-              if (onSaveSuccess) onSaveSuccess();
-            },
-          },
-        ]
-      );
+      if (useTripStore.getState().activeTrip?.id === session.trip.id) {
+        onSaveSuccess?.();
+        Alert.alert('Đã lưu khoản chi', `Đã ghi nhận ${amount.toLocaleString('vi-VN')} đ vào ${session.trip.title}.`);
+      }
     } catch {
-      setIsSaving(false);
-      Alert.alert('Lỗi', 'Không thể lưu khoản chi.');
+      const isSameSession = useExpenseStore.getState().receiptSession === session;
+      Alert.alert('Không thể lưu khoản chi', isSameSession
+        ? 'Vui lòng thử lại.'
+        : 'Vui lòng chọn chuyến đi và quét lại hóa đơn.');
     }
   };
 
-  const confidencePercent = Math.round((scanData.confidence || 0.95) * 100);
-
+  const confidencePercent = Math.round(scanData.confidence * 100);
   return (
     <View style={styles.screenContainer}>
       <ScrollView style={styles.scrollArea} showsVerticalScrollIndicator={false}>
@@ -148,6 +131,7 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
         <View style={[styles.topBar, { paddingTop: topInset + 6 }]}>
           <TouchableOpacity
             onPress={onRetake}
+            disabled={isSavingReceipt}
             style={styles.retakeBtn}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           >
@@ -157,7 +141,7 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
           <Text style={styles.screenTitle}>OCR Expense Review</Text>
 
           <View style={styles.verifiedBadgeRow}>
-            <Text style={styles.verifiedText}>Verified</Text>
+            <Text style={styles.verifiedText}>OCR</Text>
             <Text style={styles.confidenceText}>({confidencePercent}%)</Text>
           </View>
         </View>
@@ -166,7 +150,7 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
           {/* BANNER: EXTRACTED FROM RECEIPT PHOTO */}
           <View style={styles.alertBanner}>
             <Text style={styles.alertBannerText}>
-              ✓ Extracted from receipt photo. Review or edit fields before saving.
+              {canSave ? `Lưu vào chuyến ${session?.trip.title}` : 'Vui lòng chọn chuyến đi và quét lại hóa đơn.'}
             </Text>
           </View>
 
@@ -206,7 +190,7 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
                   style={styles.inputBox}
                   value={date}
                   onChangeText={setDate}
-                  placeholder="Oct 24, 2026"
+                  placeholder="Ngày thực tế trên hóa đơn"
                   placeholderTextColor="#94A3B8"
                 />
               </View>
@@ -216,9 +200,9 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
                 <TextInput
                   style={[styles.inputBox, styles.amountInputHighlight]}
                   value={amountStr}
-                  onChangeText={handleAmountChange}
-                  keyboardType="numeric"
-                  placeholder="185,000 VND"
+                  onChangeText={setAmountStr}
+                  keyboardType="number-pad"
+                  placeholder="Số tiền (VND)"
                   placeholderTextColor="#94A3B8"
                 />
               </View>
@@ -317,12 +301,12 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
             {/* SAVE BUTTON */}
             <TouchableOpacity
               style={styles.saveTealButton}
-              onPress={handleSave}
-              disabled={isSaving}
+              onPress={canSave ? handleSave : () => navigate('TRIP_DETAILS')}
+              disabled={isSavingReceipt}
               activeOpacity={0.85}
             >
               <Text style={styles.saveTealButtonText}>
-                {isSaving ? 'Đang lưu...' : 'Save Expense to Trip'}
+                {isSavingReceipt ? 'Đang lưu...' : canSave ? 'Lưu khoản chi' : 'Quay lại chuyến đi'}
               </Text>
             </TouchableOpacity>
           </View>
@@ -330,7 +314,7 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
       </ScrollView>
 
       {/* BOTTOM NAV BAR WITH ICONS */}
-      <BottomNavBar activeTab="trips" onTabPress={onNavTabPress} />
+      <BottomNavBar activeTab="trips" onTabPress={isSavingReceipt ? undefined : onNavTabPress} />
     </View>
   );
 };

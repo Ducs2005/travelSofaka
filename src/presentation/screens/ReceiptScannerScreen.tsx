@@ -11,13 +11,14 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
-import { palette, typography, radii, spacing, shadows } from '@/core/theme';
+import { palette, typography, shadows } from '@/core/theme';
 import {
   CameraIcon,
   ImageIcon,
   LightbulbIcon,
 } from '@/presentation/components/common/MonochromeIcons';
-import { useExpenseStore } from '@/presentation/stores/expenseStore';
+import { useExpenseStore, type ReceiptScanSession } from '@/presentation/stores/expenseStore';
+import { useTripStore } from '@/presentation/stores/tripStore';
 import { OCRScanResult } from '@/domain/repositories/expense_repository';
 
 interface ReceiptScannerScreenProps {
@@ -33,147 +34,130 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
   const topInset = Math.max(insets.top, Platform.OS === 'ios' ? 44 : 20);
   const bottomInset = Math.max(insets.bottom, Platform.OS === 'ios' ? 24 : 12);
 
-  const { scanReceipt, isScanningOCR } = useExpenseStore();
-  const [capturedImageUri, setCapturedImageUri] = useState<string | null>(null);
-  const [capturedBase64, setCapturedBase64] = useState<string | null>(null);
-  const [isProcessing, setIsProcessing] = useState<boolean>(false);
-  const [processingStatusText, setProcessingStatusText] = useState<string>(
-    'Đang quét & nhận diện hóa đơn thực tế...'
-  );
+  const { startReceiptScan, scanReceipt, setReceiptResult, cancelReceiptScan, receiptSession } = useExpenseStore();
+  const activeTripId = useTripStore((state) => state.activeTrip?.id);
+  const [trip] = useState(() => useTripStore.getState().activeTrip);
+  const [capturedImage, setCapturedImage] = useState<ImagePicker.ImagePickerAsset | null>(null);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const sessionRef = useRef<ReceiptScanSession | null>(null);
+  const isOpeningPicker = useRef(false);
+  const canScan = Boolean(receiptSession && receiptSession === sessionRef.current && activeTripId === trip?.id);
 
-  const hasAutoLaunchedRef = useRef(false);
-
-  // Auto-launch Camera on Screen Mount
-  useEffect(() => {
-    if (!hasAutoLaunchedRef.current) {
-      hasAutoLaunchedRef.current = true;
-      const timer = setTimeout(() => {
-        handleLaunchCamera();
-      }, 150);
-      return () => clearTimeout(timer);
-    }
-  }, []);
-
-  // 1. Launch Real Device Camera
-  const handleLaunchCamera = async () => {
-    try {
-      const permission = await ImagePicker.requestCameraPermissionsAsync();
-      if (!permission.granted) {
-        Alert.alert(
-          'Quyền truy cập Camera',
-          'Vui lòng cấp quyền truy cập Camera để chụp hóa đơn thực tế.'
-        );
-        return;
-      }
-
-      const result = await ImagePicker.launchCameraAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        quality: 0.5, // Compressed to ~300KB for fast AI OCR upload
-        base64: true,
-      });
-
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        const asset = result.assets[0];
-        setCapturedImageUri(asset.uri);
-        setCapturedBase64(asset.base64 || null);
-        // Automatically start real scanning process
-        processRealReceipt(asset.uri, asset.base64 || undefined);
-      }
-    } catch {
-      Alert.alert('Thông báo', 'Không thể khởi động camera trên thiết bị này.');
-    }
+  const currentSession = () => {
+    const session = sessionRef.current;
+    return session && session === useExpenseStore.getState().receiptSession ? session : null;
   };
 
-  // 2. Launch Photo Library / Gallery to pick real receipt
-  const handlePickFromGallery = async () => {
-    try {
-      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-      if (!permission.granted) {
-        Alert.alert(
-          'Quyền thư viện ảnh',
-          'Vui lòng cấp quyền truy cập Thư viện ảnh để chọn ảnh hóa đơn.'
-        );
-        return;
-      }
-
-      const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        quality: 0.5,
-        base64: true,
-      });
-
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        const asset = result.assets[0];
-        setCapturedImageUri(asset.uri);
-        setCapturedBase64(asset.base64 || null);
-        processRealReceipt(asset.uri, asset.base64 || undefined);
-      }
-    } catch {
-      Alert.alert('Thông báo', 'Không thể mở thư viện ảnh.');
-    }
-  };
-
-  // 3. Process the actual receipt via OCR
-  const processRealReceipt = async (imageUri: string, base64?: string) => {
+  const processReceipt = async (asset: ImagePicker.ImagePickerAsset) => {
+    const session = currentSession();
+    if (!session || useExpenseStore.getState().isScanningOCR) return;
+    setCapturedImage(asset);
     setIsProcessing(true);
-    setProcessingStatusText('Đang gửi ảnh tới AI OCR Engine...');
+
+    const complete = (result: OCRScanResult) => {
+      if (currentSession() === session && setReceiptResult(session, result)) {
+        onScanComplete?.(result);
+      }
+    };
 
     try {
-      const result = await scanReceipt(imageUri, base64);
-      setProcessingStatusText('Trích xuất thành công!');
-
-      setTimeout(() => {
-        setIsProcessing(false);
-        if (onScanComplete) {
-          onScanComplete(result);
-        }
-      }, 500);
+      complete(await scanReceipt(asset.uri, asset.base64 ?? undefined));
     } catch {
-      setIsProcessing(false);
+      if (currentSession() !== session) return;
       Alert.alert(
         'Lỗi nhận diện',
         'Không thể nhận diện văn bản từ ảnh. Bạn vẫn có thể nhập thông tin hóa đơn thủ công.',
         [
           {
             text: 'Nhập thủ công',
-            onPress: () => {
-              if (onScanComplete) {
-                onScanComplete({
-                  merchantName: 'Hóa đơn chưa nhận diện',
-                  date: new Date().toLocaleDateString('vi-VN'),
-                  amount: 0,
-                  confidence: 0,
-                  category: 'OTHER',
-                  rawText: '',
-                  imageUri,
-                });
-              }
-            },
+            onPress: () => complete({
+              merchantName: '',
+              date: '',
+              amount: 0,
+              confidence: 0,
+              category: 'OTHER',
+              rawText: '',
+              imageUri: asset.uri,
+            }),
           },
-          { text: 'Chụp lại', onPress: handleLaunchCamera },
+          { text: 'Chụp lại', onPress: () => void openPicker('camera') },
         ]
       );
+    } finally {
+      if (sessionRef.current === session) setIsProcessing(false);
     }
   };
 
-  // 4. Primary Button Trigger
+  const openPicker = async (source: 'camera' | 'gallery') => {
+    const session = currentSession();
+    if (!session || isOpeningPicker.current || useExpenseStore.getState().isScanningOCR) return;
+    isOpeningPicker.current = true;
+
+    try {
+      const fromCamera = source === 'camera';
+      const permission = fromCamera
+        ? await ImagePicker.requestCameraPermissionsAsync()
+        : await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (currentSession() !== session) return;
+      if (!permission.granted) {
+        Alert.alert('Thiếu quyền truy cập', fromCamera
+          ? 'Vui lòng cấp quyền camera để chụp hóa đơn.'
+          : 'Vui lòng cấp quyền thư viện ảnh để chọn hóa đơn.');
+        return;
+      }
+
+      const options: ImagePicker.ImagePickerOptions = {
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        quality: 0.5,
+        base64: true,
+      };
+      const result = fromCamera
+        ? await ImagePicker.launchCameraAsync(options)
+        : await ImagePicker.launchImageLibraryAsync(options);
+      const asset = result.assets?.[0];
+      if (asset && currentSession() === session) await processReceipt(asset);
+    } catch {
+      if (currentSession() === session) {
+        Alert.alert('Thông báo', 'Không thể mở camera hoặc thư viện ảnh.');
+      }
+    } finally {
+      isOpeningPicker.current = false;
+    }
+  };
+
+  useEffect(() => {
+    if (!trip || useTripStore.getState().activeTrip?.id !== trip.id) return;
+    sessionRef.current = startReceiptScan(trip);
+    const timer = setTimeout(() => void openPicker('camera'), 150);
+    return () => {
+      clearTimeout(timer);
+      sessionRef.current = null;
+    };
+  }, [trip, startReceiptScan]);
+
+  const handleClose = () => {
+    if (currentSession()) cancelReceiptScan();
+    sessionRef.current = null;
+    onClose?.();
+  };
+
+  const handleLaunchCamera = () => void openPicker('camera');
+  const handlePickFromGallery = () => void openPicker('gallery');
   const handlePrimaryScanButton = () => {
-    if (capturedImageUri) {
-      processRealReceipt(capturedImageUri, capturedBase64 || undefined);
+    if (capturedImage) {
+      void processReceipt(capturedImage);
     } else {
       handleLaunchCamera();
     }
   };
-
   return (
     <View style={[styles.container, { paddingBottom: bottomInset }]}>
       {/* TOP BAR WITH SAFE NOTCH INSET */}
       <View style={[styles.topBar, { paddingTop: topInset + 4 }]}>
         <TouchableOpacity
           style={styles.circleCloseBtn}
-          onPress={onClose}
+          onPress={handleClose}
           activeOpacity={0.7}
         >
           <Text style={styles.circleCloseText}>✕</Text>
@@ -186,19 +170,24 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
         <View style={{ width: 32 }} />
       </View>
 
+      {!canScan && (
+        <Text style={styles.scanningText}>Vui lòng quay lại và chọn chuyến đi để quét hóa đơn.</Text>
+      )}
+
       {/* VIEWFINDER FRAME */}
       <View style={styles.viewfinderContainer}>
         <View style={styles.viewfinderFrame}>
-          {capturedImageUri ? (
+          {capturedImage ? (
             // REAL CAPTURED PHOTO PREVIEW
             <View style={styles.capturedPhotoWrapper}>
               <Image
-                source={{ uri: capturedImageUri }}
+                source={{ uri: capturedImage.uri }}
                 style={styles.capturedPhoto}
               />
               <TouchableOpacity
                 style={styles.retakePhotoBtn}
                 onPress={handleLaunchCamera}
+                disabled={!canScan || isProcessing}
               >
                 <Text style={styles.retakePhotoText}>↺ Chụp lại</Text>
               </TouchableOpacity>
@@ -208,6 +197,7 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
             <TouchableOpacity
               style={styles.liveViewfinderBox}
               onPress={handleLaunchCamera}
+                disabled={!canScan || isProcessing}
               activeOpacity={0.85}
             >
               {/* 4 Glowing Corner Target Marks */}
@@ -231,11 +221,11 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
           )}
 
           {/* ACTIVE PROCESSING OVERLAY */}
-          {(isProcessing || isScanningOCR) && (
+          {isProcessing && (
             <View style={styles.scanningOverlay}>
               <ActivityIndicator size="large" color={palette.teal[400]} />
               <Text style={styles.scanningText}>
-                {processingStatusText}
+                Đang nhận diện hóa đơn...
               </Text>
               <Text style={styles.scanningSub}>Google ML Kit & Cloud AI Vision</Text>
             </View>
@@ -247,6 +237,7 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
           <TouchableOpacity
             style={styles.shortcutBtn}
             onPress={handleLaunchCamera}
+            disabled={!canScan || isProcessing}
             activeOpacity={0.8}
           >
             <CameraIcon size={15} color="#E2E8F0" />
@@ -256,6 +247,7 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
           <TouchableOpacity
             style={styles.shortcutBtn}
             onPress={handlePickFromGallery}
+            disabled={!canScan || isProcessing}
             activeOpacity={0.8}
           >
             <ImageIcon size={15} color="#E2E8F0" />
@@ -281,13 +273,13 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
         <TouchableOpacity
           style={styles.coralScanButton}
           onPress={handlePrimaryScanButton}
-          disabled={isProcessing || isScanningOCR}
+          disabled={!canScan || isProcessing}
           activeOpacity={0.85}
         >
           <Text style={styles.coralScanButtonText}>
             {isProcessing
               ? 'Đang phân tích...'
-              : capturedImageUri
+              : capturedImage
               ? 'Quét lại ảnh này'
               : 'Chụp hóa đơn bằng Camera'}
           </Text>

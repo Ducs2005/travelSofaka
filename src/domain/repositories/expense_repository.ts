@@ -1,4 +1,5 @@
 import { ExpenseCategory, ExpenseItem } from '../entities/expense';
+import type { TripPlan } from '../entities/trip';
 
 export interface OCRLineItem {
   name: string;
@@ -18,8 +19,8 @@ export interface OCRScanResult {
 }
 
 export interface IExpenseRepository {
-  getExpensesByTrip(tripId: string): Promise<ExpenseItem[]>;
-  addExpense(expense: Omit<ExpenseItem, 'id' | 'createdAt' | 'isSynced'>): Promise<ExpenseItem>;
+  getExpensesByTrip(tripId: string, trip?: TripPlan): Promise<ExpenseItem[]>;
+  addExpense(expense: Omit<ExpenseItem, 'id' | 'createdAt' | 'isSynced'>, trip?: TripPlan): Promise<ExpenseItem>;
   scanReceiptOCR(imageUri: string, base64Data?: string): Promise<OCRScanResult>;
 }
 

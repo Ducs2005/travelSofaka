@@ -1,3 +1,13 @@
+/// <reference types="node" />
+import { strict as assertNode } from 'node:assert';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { Module } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { createStore } from 'zustand/vanilla';
+import { initializeTripMateDatabase } from '../src/data/datasources/local/sqlite/schema';
+import type { TripPlan } from '../src/domain/entities/trip';
 import { ParseReceiptTextUseCase } from '../src/domain/usecases/ocr/ParseReceiptTextUseCase';
 import { CalculateBudgetUseCase } from '../src/domain/usecases/expense/CalculateBudgetUseCase';
 import { ExpenseItem } from '../src/domain/entities/expense';
@@ -230,6 +240,170 @@ TỔNG CỘNG: 104,000 đ`;
   console.log('\n====================================================');
   console.log(`🎉 TEST SUMMARY: ${passed}/${total} assertions passed!`);
   console.log('====================================================');
+  if (passed !== total) process.exitCode = 1;
+}
+
+async function testTripExpenses() {
+  function mockModule(path: string, exports: object) {
+    const id = require.resolve(path);
+    const stub = new Module(id);
+    stub.exports = exports;
+    require.cache[id] = stub;
+  }
+
+  const folder = mkdtempSync(join(tmpdir(), 'travelsofaka-expenses-'));
+  const dbPath = join(folder, 'expenses.sqlite');
+  let database = new DatabaseSync(dbPath);
+
+  try {
+    await initializeTripMateDatabase({ execAsync: async (sql) => database.exec(sql) });
+    const statements = {
+      getAllAsync: async (sql: string, params: SQLInputValue[]) => database.prepare(sql).all(...params),
+      runAsync: async (sql: string, params: SQLInputValue[]) => database.prepare(sql).run(...params),
+    };
+    const sqlite = {
+      ...statements,
+      withExclusiveTransactionAsync: async (write: (tx: typeof statements) => Promise<void>) => {
+        database.exec('BEGIN');
+        try {
+          await write(statements);
+          database.exec('COMMIT');
+        } catch (error) {
+          database.exec('ROLLBACK');
+          throw error;
+        }
+      },
+    };
+
+    let nextId = 1;
+    let ocrText = 'CỘNG CÀ PHÊ\nTOTAL: 185,000 VND';
+    let readRemote = async (_tripId: string): Promise<ExpenseItem[]> => [];
+    mockModule('react-native', { Platform: { OS: 'android' } });
+    mockModule('../src/data/datasources/local/sqlite/database', { getDatabase: async () => sqlite });
+    mockModule('../src/data/datasources/remote/firestore/ExpenseRemoteDataSource', {
+      ExpenseRemoteDataSource: class {
+        createExpenseId = () => `test-expense-${nextId++}`;
+        getExpensesByTrip = (tripId: string) => readRemote(tripId);
+      },
+    });
+    mockModule('../src/data/datasources/remote/ocr/MLKitOCRDataSource', {
+      MLKitOCRDataSource: class {
+        recognizeText = async () => ({ text: ocrText });
+      },
+    });
+    mockModule('../src/data/datasources/sync', { syncEngine: { syncNow: async () => undefined } });
+
+    const tripA: TripPlan = {
+      id: 'trip-a', title: 'Chuyến A', creatorUid: 'test-user',
+      destinations: [], startDate: '2026-10-24', endDate: '2026-10-26',
+      budgetTotal: 1_000_000, spentTotal: 0, joinedMemberUids: ['test-user'],
+      isSynced: false, createdAt: 1, activities: [],
+    };
+    const tripB: TripPlan = { ...tripA, id: 'trip-b', title: 'Chuyến B', budgetTotal: 0 };
+    const storePath = '../src/presentation/stores/expenseStore';
+    function startApp() {
+      const tripStore = createStore(() => ({ activeTrip: tripA as TripPlan | null }));
+      mockModule('../src/presentation/stores/tripStore', { useTripStore: tripStore });
+      delete require.cache[require.resolve(storePath)];
+      const { useExpenseStore } = require(storePath) as typeof import('../src/presentation/stores/expenseStore');
+      return { tripStore, expenseStore: useExpenseStore };
+    }
+
+    const { tripStore, expenseStore } = startApp();
+    const expense = expenseStore.getState;
+    await expense().loadTripExpenses(tripA.id);
+    assertNode.deepEqual(expense().expenses, []);
+    assertNode.equal(expense().remainingBudget, 1_000_000);
+
+    const receiptWithoutDate = await expense().scanReceipt('receipt.jpg');
+    assertNode.equal(receiptWithoutDate.date, '');
+    ocrText += '\nDate: 24/10/2026';
+    const receipt = await expense().scanReceipt('receipt.jpg');
+    assertNode.equal(receipt.date, '24/10/2026');
+
+    const input = {
+      merchantName: receipt.merchantName,
+      amount: receipt.amount,
+      date: receipt.date,
+      category: 'FOOD' as const,
+      isFromOCR: true,
+      splitMemberUids: [],
+    };
+
+    const original = expense().startReceiptScan(tripA);
+    tripStore.setState({ activeTrip: tripB });
+    await expense().loadTripExpenses(tripB.id);
+    assertNode.equal(expense().totalSpent, 0);
+    assertNode.equal(expense().budgetUsagePercentage, 0);
+    assertNode.equal(expense().setReceiptResult(original, receipt), false);
+    await assertNode.rejects(expense().saveReceipt(original, input), /chọn lại chuyến đi/);
+    tripStore.setState({ activeTrip: null });
+    await assertNode.rejects(expense().saveReceipt(original, input), /chọn lại chuyến đi/);
+
+    tripStore.setState({ activeTrip: tripA });
+    const session = expense().startReceiptScan(tripA);
+    assertNode.equal(expense().setReceiptResult(session, receiptWithoutDate), true);
+    await assertNode.rejects(expense().saveReceipt(session, { ...input, date: '' }), /ngày trên hóa đơn/);
+    for (const amount of [0, -1, NaN, Infinity]) {
+      await assertNode.rejects(expense().saveReceipt(session, { ...input, amount }), /lớn hơn 0/);
+    }
+
+    // A failure after inserting the expense must also roll back the expense and total.
+    database.exec(`CREATE TEMP TRIGGER reject_expense_queue BEFORE INSERT ON sync_queue
+      BEGIN SELECT RAISE(ABORT, 'queue unavailable'); END;`);
+    await assertNode.rejects(expense().saveReceipt(session, input), /queue unavailable/);
+    assertNode.equal(database.prepare('SELECT COUNT(*) AS count FROM expenses').get()?.count, 0);
+    database.exec('DROP TRIGGER reject_expense_queue');
+
+    const [first, second] = await Promise.allSettled([
+      expense().saveReceipt(session, input),
+      expense().saveReceipt(session, input),
+    ]);
+    assertNode.equal(first.status, 'fulfilled');
+    assertNode.equal(second.status, 'rejected');
+    await assertNode.rejects(expense().saveReceipt(session, input), /chọn lại chuyến đi/);
+    assertNode.equal(expense().expenses.length, 1);
+    const [saved] = expense().expenses;
+    assertNode.equal(saved.tripId, tripA.id);
+    assertNode.equal(expense().totalSpent, 185_000);
+    assertNode.equal(expense().remainingBudget, 815_000);
+    const queue = database.prepare('SELECT payload_json FROM sync_queue WHERE table_name = ?').all('expenses');
+    assertNode.equal(queue.length, 1);
+    assertNode.equal(JSON.parse(String(queue[0].payload_json)).id, saved.id);
+
+    let releaseA!: (expenses: ExpenseItem[]) => void;
+    const delayedA = new Promise<ExpenseItem[]>((resolve) => { releaseA = resolve; });
+    readRemote = (tripId) => tripId === tripA.id ? delayedA : Promise.resolve([]);
+    const loadingA = expense().loadTripExpenses(tripA.id);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    tripStore.setState({ activeTrip: tripB });
+    await expense().loadTripExpenses(tripB.id);
+    releaseA([{ ...saved, isSynced: true }]);
+    await loadingA;
+    assertNode.deepEqual(expense().expenses, []);
+    assertNode.equal(expense().totalSpent, 0);
+    assertNode.equal(database.prepare('SELECT spent_total FROM trips WHERE id = ?').get(tripA.id)?.spent_total, 185_000);
+
+    database.prepare(`INSERT INTO expenses SELECT 'exp_01', trip_id, merchant_name, date, amount,
+      category, is_from_ocr, receipt_image_url, split_member_uids, 0, created_at
+      FROM expenses WHERE id = ?`).run(saved.id);
+
+    database.close();
+    database = new DatabaseSync(dbPath);
+    readRemote = async () => { throw new Error('offline'); };
+    const restarted = startApp().expenseStore.getState;
+    await restarted().loadTripExpenses(tripA.id);
+    assertNode.deepEqual(restarted().expenses.map(({ id }) => id), [saved.id]);
+    assertNode.equal(restarted().remainingBudget, 815_000);
+    console.log('✅ [PASS] SQLite A/B, ngày hóa đơn, đổi chuyến, lưu lặp, rollback, tải muộn và mở lại');
+  } finally {
+    database.close();
+    rmSync(folder, { recursive: true, force: true });
+  }
 }
 
 runTests();
+testTripExpenses().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

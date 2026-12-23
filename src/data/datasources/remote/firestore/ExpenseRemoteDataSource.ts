@@ -1,13 +1,10 @@
 import {
   collection,
   getDocs,
-  addDoc,
   setDoc,
   doc,
   query,
   where,
-  orderBy,
-  serverTimestamp,
   Timestamp,
 } from 'firebase/firestore';
 import { db } from '@/core/firebase/firebaseConfig';
@@ -23,11 +20,7 @@ export class ExpenseRemoteDataSource {
   private col = collection(db, 'expenses');
 
   async getExpensesByTrip(tripId: string): Promise<ExpenseItem[]> {
-    const q = query(
-      this.col,
-      where('tripId', '==', tripId),
-      orderBy('createdAt', 'desc')
-    );
+    const q = query(this.col, where('tripId', '==', tripId));
     const snap = await getDocs(q);
     return snap.docs.map((d) => {
       const data = d.data();
@@ -37,31 +30,19 @@ export class ExpenseRemoteDataSource {
         createdAt: timestampToMs(data.createdAt),
         isSynced: true,
       } as ExpenseItem;
-    });
+    }).sort((a, b) => b.createdAt - a.createdAt);
   }
 
-  async addExpense(
-    expenseData: Omit<ExpenseItem, 'id' | 'createdAt' | 'isSynced'>
-  ): Promise<ExpenseItem> {
-    const docRef = await addDoc(this.col, {
-      ...expenseData,
-      isSynced: true,
-      createdAt: serverTimestamp(),
-    });
-    return {
-      ...expenseData,
-      id: docRef.id,
-      isSynced: true,
-      createdAt: Date.now(),
-    };
+  createExpenseId(): string {
+    return doc(this.col).id;
   }
 
   /** Ghi đè/tạo mới theo id cục bộ — Sync Engine dùng khi đẩy khoản chi tạo lúc ngoại tuyến */
   async upsertExpense(expense: ExpenseItem): Promise<void> {
-    const { id, ...rest } = expense;
+    const { id, receiptImageUrl, ...rest } = expense;
     await setDoc(
       doc(this.col, id),
-      { ...rest, isSynced: true, createdAt: expense.createdAt },
+      { ...rest, ...(receiptImageUrl ? { receiptImageUrl } : {}), isSynced: true },
       { merge: true }
     );
   }
