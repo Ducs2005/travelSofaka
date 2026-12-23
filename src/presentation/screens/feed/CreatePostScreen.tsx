@@ -1,4 +1,5 @@
 import { FormHeader } from '@/presentation/components/common/FormHeader';
+import { DestinationAutocomplete } from '@/presentation/components/common/DestinationAutocomplete';
 import { displayError } from '@/core/utils/display';
 import { Button } from '@/presentation/components/common/Button';
 import React, { useState } from 'react';
@@ -139,16 +140,14 @@ export const CreatePostScreen: React.FC = () => {
 
       {/* FORM */}
       <View style={styles.formCard}>
-        <View>
-          <Text style={styles.label}>Địa điểm</Text>
-          <TextInput
-            style={styles.tagInput}
-            value={destinationTag}
-            onChangeText={setDestinationTag}
-            placeholder="Ví dụ: Phố cổ Hội An"
-            placeholderTextColor={palette.slate[500]}
-          />
-        </View>
+        <DestinationAutocomplete
+          label="Địa điểm"
+          placeholder="Tìm kiếm địa điểm trên bản đồ…"
+          multiple={false}
+          value={destinationTag}
+          onChangeText={setDestinationTag}
+          containerStyle={{ marginBottom: 0 }}
+        />
 
         <View>
           <Text style={styles.label}>Nội dung</Text>

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import ts from 'typescript';
-import { displayDate, displayError, displayTime } from '../src/core/utils/display';
+import { displayDate, displayError, displayTime, formatVndInput, parseVndInput } from '../src/core/utils/display';
 import { destinationLabel } from '../src/presentation/screens/explore/destinations';
 
 const read = (file: string) => readFileSync('src/presentation/' + file, 'utf8');
@@ -15,6 +15,15 @@ test('Ngày cũ, ngày ISO và ngày địa phương có cùng định dạng', 
   }
   assert.equal(displayDate('31/02/2026'), '31/02/2026');
   assert.equal(displayDate(''), '');
+});
+
+test('Định dạng số tiền tự động thêm dấu chấm mỗi 3 chữ số', () => {
+  assert.equal(formatVndInput('1000'), '1.000');
+  assert.equal(formatVndInput('1000000'), '1.000.000');
+  assert.equal(formatVndInput('185000'), '185.000');
+  assert.equal(formatVndInput('00150000'), '150.000');
+  assert.equal(formatVndInput(''), '');
+  assert.equal(parseVndInput('3.500.000'), 3500000);
 });
 
 test('Giờ 24 tiếng giữ đúng nửa đêm và buổi trưa', () => {

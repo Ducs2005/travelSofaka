@@ -11,7 +11,14 @@ export interface OCRScanOptions {
   allowCloudOCR?: boolean;
 }
 
-export type OCRSource = 'mlkit' | 'cloud' | 'tesseract' | 'sample' | 'none';
+export type OCRSource =
+  | 'mlkit'
+  | 'mlkit+gemini'
+  | 'gemini'
+  | 'cloud'
+  | 'tesseract'
+  | 'sample'
+  | 'none';
 
 export interface OCRScanResult {
   merchantName: string;

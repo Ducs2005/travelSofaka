@@ -13,6 +13,26 @@ export function displayTime(value: string): string {
   return String(hour).padStart(2, '0') + ':' + match[2];
 }
 
+/**
+ * Định dạng chuỗi số tiền VND với dấu chấm ngăn cách mỗi 3 chữ số (VD: 1000000 -> "1.000.000").
+ * Dùng regex thay vì toLocaleString để luôn ổn định dấu "." trên mọi nền tảng (Android Hermes / iOS / Web).
+ */
+export function formatVndInput(value: string | number): string {
+  const raw = typeof value === 'number'
+    ? (Number.isFinite(value) && value > 0 ? String(Math.round(value)) : '')
+    : value;
+  const digits = raw.replace(/[^\d]/g, '').replace(/^0+(?=\d)/, '');
+  if (!digits) return '';
+  return digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+}
+
+export function parseVndInput(value: string): number {
+  const digits = value.replace(/[^\d]/g, '');
+  if (!digits) return 0;
+  const parsed = parseInt(digits, 10);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 export function displayError(error: unknown, fallback: string): string {
   const code = String((error as { code?: unknown } | null)?.code ?? error);
   if (/invalid-credential|wrong-password|user-not-found/.test(code)) return 'Email hoặc mật khẩu không đúng.';

@@ -7,4 +7,6 @@ export * from './BottomNavBar';
 export * from './MonochromeIcons';
 export * from './AvatarCircle';
 export * from './TripMembersModal';
+export * from './DatePickerField';
+export * from './DestinationAutocomplete';
 

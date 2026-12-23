@@ -1,5 +1,6 @@
 import { FormHeader } from '@/presentation/components/common/FormHeader';
-import { displayDate } from '@/core/utils/display';
+import { DatePickerField } from '@/presentation/components/common/DatePickerField';
+import { displayDate, formatVndInput, parseVndInput } from '@/core/utils/display';
 import { splitBill } from '@/domain/usecases/expense/CalculateBudgetUseCase';
 import { categories, money } from './TripOverview';
 import { useAppNavigation } from '../navigation/NavigationContext';
@@ -61,7 +62,7 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
   const [merchantName, setMerchantName] = useState<string>(initialMerchant);
   const [date, setDate] = useState<string>(displayDate(scanData.date || ''));
   const [amountStr, setAmountStr] = useState<string>(
-    scanData.amount > 0 ? scanData.amount.toLocaleString('vi-VN') : ''
+    scanData.amount > 0 ? formatVndInput(scanData.amount) : ''
   );
   const [category, setCategory] = useState<ExpenseCategory>(
     scanData.category || 'FOOD'
@@ -84,16 +85,10 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
   };
 
   const handleAmountChange = (text: string) => {
-    const digitsOnly = text.replace(/[^\d]/g, '');
-    if (!digitsOnly) {
-      setAmountStr('');
-      return;
-    }
-    const val = parseInt(digitsOnly, 10);
-    setAmountStr(val.toLocaleString('vi-VN'));
+    setAmountStr(formatVndInput(text));
   };
 
-  const numericAmount = parseInt(amountStr.replace(/[^\d]/g, ''), 10) || 0;
+  const numericAmount = parseVndInput(amountStr);
 
   const shares = splitBill(numericAmount, selectedFriends);
 
@@ -178,7 +173,15 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
               />
               <View style={styles.photoInfoColumn}>
                 <Text style={styles.photoInfoTitle}>Ảnh hóa đơn chụp thực tế</Text>
-                <Text style={styles.photoInfoSub}>Đã đọc từ ảnh hóa đơn</Text>
+                <Text style={styles.photoInfoSub}>
+                  {scanData.ocrSource === 'mlkit+gemini'
+                    ? 'Đã trích xuất bằng ML Kit & phân tích bằng Gemini AI'
+                    : scanData.ocrSource === 'mlkit'
+                    ? 'Đã trích xuất trên thiết bị bằng ML Kit'
+                    : scanData.ocrSource === 'gemini'
+                    ? 'Đã đọc và phân tích bằng Gemini AI'
+                    : 'Đã đọc từ ảnh hóa đơn'}
+                </Text>
               </View>
             </View>
           )}
@@ -200,18 +203,17 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
             {/* DATE & AMOUNT (2 COLUMNS) */}
             <View style={styles.twoColRow}>
               <View style={{ flex: 1 }}>
-                <View style={styles.dateLabelRow}>
-                  <Text style={styles.fieldLabel}>NGÀY</Text>
-                  <TouchableOpacity onPress={() => setDate(displayDate(new Date()))} hitSlop={6}>
-                    <Text style={styles.todayChip}>Hôm nay</Text>
-                  </TouchableOpacity>
-                </View>
-                <TextInput
-                  style={styles.inputBox}
+                <DatePickerField
+                  compact
+                  label="NGÀY"
                   value={date}
-                  onChangeText={setDate}
-                  placeholder="ngày/tháng/năm"
-                  placeholderTextColor={palette.slate[500]}
+                  onChange={setDate}
+                  placeholder="Chọn ngày"
+                  rightHeader={
+                    <TouchableOpacity onPress={() => setDate(displayDate(new Date()))} hitSlop={6}>
+                      <Text style={styles.todayChip}>Hôm nay</Text>
+                    </TouchableOpacity>
+                  }
                 />
               </View>
 

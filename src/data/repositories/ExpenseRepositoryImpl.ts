@@ -7,6 +7,10 @@ import { ExpenseRemoteDataSource } from '../datasources/remote/firestore/Expense
 import { writeTransaction } from '../datasources/local/sqlite/database';
 import { syncEngine } from '../datasources/sync';
 import { IOCRDataSource, MLKitOCRDataSource } from '../datasources/remote/ocr/MLKitOCRDataSource';
+import {
+  analyzeReceiptTextWithGemini,
+  isGeminiConfigured,
+} from '../datasources/remote/ai/gemini_receipt';
 
 const remote = new ExpenseRemoteDataSource();
 
@@ -114,10 +118,62 @@ export class ExpenseRepositoryImpl implements IExpenseRepository {
   }
 
   async scanReceiptOCR(imageUri: string, base64Data?: string, options?: OCRScanOptions): Promise<OCRScanResult> {
+    // Bước 1: Dùng ML Kit (hoặc tầng dự phòng) để trích xuất toàn bộ text từ hình ảnh
     const recognition = await this.ocrDataSource.recognizeText(imageUri, base64Data, options);
-    const parsed = this.parseReceiptUseCase.execute(recognition.text);
+
+    if (recognition.preParsed) {
+      return {
+        ...recognition.preParsed,
+        imageUri: recognition.imageUri ?? imageUri,
+        ocrSource: recognition.ocrSource ?? 'gemini',
+      };
+    }
+
+    const rawText = recognition.text?.trim() || '';
+    if (!rawText) {
+      return {
+        merchantName: '',
+        date: '',
+        amount: 0,
+        confidence: 0,
+        category: 'OTHER',
+        rawText: '',
+        imageUri: recognition.imageUri ?? imageUri,
+        ocrSource: recognition.ocrSource ?? 'none',
+      };
+    }
+
+    // Luôn chạy Regex parser cục bộ làm nền dự phòng khi offline hoặc thiếu field
+    const regexParsed = this.parseReceiptUseCase.execute(rawText);
+
+    // Bước 2: Dùng Google Gemini API Key phân tích ngày, nội dung (tên quán) và giá tiền từ text ML Kit
+    if (isGeminiConfigured() && recognition.ocrSource !== 'sample') {
+      const geminiParsed = await analyzeReceiptTextWithGemini(rawText);
+      if (geminiParsed) {
+        const fallbackMerchant =
+          regexParsed.merchantName === 'Hóa đơn chưa nhận diện' ? '' : regexParsed.merchantName;
+        return {
+          merchantName: geminiParsed.merchantName || fallbackMerchant,
+          date: geminiParsed.date || regexParsed.date,
+          amount: geminiParsed.amount > 0 ? geminiParsed.amount : regexParsed.amount,
+          category:
+            geminiParsed.category && geminiParsed.category !== 'OTHER'
+              ? geminiParsed.category
+              : regexParsed.category ?? geminiParsed.category,
+          confidence: Math.max(geminiParsed.confidence, regexParsed.confidence),
+          rawText,
+          lineItems: geminiParsed.lineItems?.length ? geminiParsed.lineItems : regexParsed.lineItems,
+          imageUri: recognition.imageUri ?? imageUri,
+          ocrSource:
+            recognition.ocrSource === 'mlkit'
+              ? 'mlkit+gemini'
+              : recognition.ocrSource ?? 'gemini',
+        };
+      }
+    }
+
     return {
-      ...parsed,
+      ...regexParsed,
       imageUri: recognition.imageUri ?? imageUri,
       ocrSource: recognition.ocrSource,
     };

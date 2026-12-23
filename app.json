@@ -28,6 +28,14 @@
     },
     "plugins": [
       "expo-sqlite",
+      "@react-native-community/datetimepicker",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "TravelSofaka cần quyền dùng máy ảnh để quét hóa đơn trực tiếp.",
+          "recordAudioAndroid": false
+        }
+      ],
       [
         "expo-image-picker",
         {

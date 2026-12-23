@@ -24,7 +24,7 @@ import {
   Platform,
 } from 'react-native';
 import { palette, typography, radii, spacing } from '@/core/theme';
-import { Card, Badge, Button, AvatarCircle } from '@/presentation/components/common';
+import { Card, Badge, Button, AvatarCircle, DestinationAutocomplete } from '@/presentation/components/common';
 import { useAuthStore } from '@/presentation/stores/authStore';
 import { useSocialStore } from '@/presentation/stores/socialStore';
 import { useAppNavigation } from '@/presentation/navigation/NavigationContext';
@@ -125,14 +125,13 @@ const EditProfileModal: React.FC<EditProfileModalProps> = ({
             numberOfLines={3}
           />
 
-          <Text style={styles.inputLabel}>Vị trí</Text>
-          <TextInput
-            editable={!saving}
-            style={styles.textInput}
+          <DestinationAutocomplete
+            label="Vị trí"
+            placeholder="Đà Nẵng, Việt Nam"
+            multiple={false}
             value={location}
             onChangeText={setLocation}
-            placeholder="Đà Nẵng, Việt Nam"
-            placeholderTextColor={palette.slate[500]}
+            containerStyle={{ marginTop: spacing.sm, marginBottom: 0 }}
           />
 
           {error ? <Text style={styles.errorText}>{error}</Text> : null}

@@ -1,4 +1,12 @@
-import type { OCRScanOptions, OCRSource } from '@/domain/repositories/expense_repository';
+import type {
+  OCRScanOptions,
+  OCRScanResult,
+  OCRSource,
+} from '@/domain/repositories/expense_repository';
+import {
+  extractAndAnalyzeReceiptImageWithGemini,
+  isGeminiConfigured,
+} from '../ai/gemini_receipt';
 
 export interface MLKitTextBlock {
   text: string;
@@ -10,6 +18,8 @@ export interface MLKitRecognitionResult {
   blocks: MLKitTextBlock[];
   imageUri?: string;
   ocrSource?: OCRSource;
+  /** Kết quả đã được Gemini phân tích sẵn khi dùng tầng dự phòng Gemini Vision */
+  preParsed?: OCRScanResult;
 }
 
 export interface IOCRDataSource {
@@ -20,11 +30,64 @@ export interface IOCRDataSource {
   ): Promise<MLKitRecognitionResult>;
 }
 
+function normalizeLocalImageUri(imageUri: string): string {
+  if (!imageUri) return imageUri;
+  if (imageUri.startsWith('/')) {
+    return `file://${imageUri}`;
+  }
+  return imageUri;
+}
+
+function extractFullTextFromMLKitResult(nativeResult: {
+  text?: string;
+  blocks?: Array<{ text?: string; lines?: Array<{ text?: string }> }>;
+}): { text: string; blocks: MLKitTextBlock[] } {
+  const normalizedBlocks: MLKitTextBlock[] = Array.isArray(nativeResult?.blocks)
+    ? nativeResult.blocks
+        .map((block) => {
+          const lines = Array.isArray(block?.lines)
+            ? block.lines
+                .map((line) => ({ text: String(line?.text ?? '').trim() }))
+                .filter((line) => line.text.length > 0)
+            : [];
+          const blockText =
+            String(block?.text ?? '').trim() || lines.map((line) => line.text).join('\n');
+          return {
+            text: blockText,
+            lines: lines.length > 0 ? lines : blockText ? [{ text: blockText }] : [],
+          };
+        })
+        .filter((block) => block.text.length > 0)
+    : [];
+
+  const fromBlocks = normalizedBlocks
+    .flatMap((block) =>
+      block.lines.length > 0 ? block.lines.map((line) => line.text) : [block.text]
+    )
+    .join('\n')
+    .trim();
+
+  const rawText = String(nativeResult?.text ?? '').trim();
+  // Ưu tiên văn bản ghép từng dòng từ blocks nếu giữ được cấu trúc dòng tốt hơn
+  const text = fromBlocks.length >= rawText.length && fromBlocks.length > 0 ? fromBlocks : rawText;
+
+  return {
+    text,
+    blocks:
+      normalizedBlocks.length > 0
+        ? normalizedBlocks
+        : text
+        ? [{ text, lines: text.split('\n').map((line) => ({ text: line })) }]
+        : [],
+  };
+}
+
 /**
- * Robust Multi-Tier Real Camera & Preset OCR DataSource:
- * Tier 1: Native Google ML Kit On-device Text Recognition (when native module is linked)
- * Tier 2: Cloud AI Vision OCR Engine (OCR.space Engine 2 - highly accurate for receipts, numbers & Vietnamese)
- * Tier 3: Local heuristics fallback for testing / offline
+ * Pipeline OCR đa tầng chuẩn BE-04:
+ * - Tier 1 (Mặc định trên thiết bị): Google ML Kit Text Recognition trích xuất toàn bộ text từ ảnh.
+ * - Tier 2 (Web/Node): Tesseract.js nội bộ.
+ * - Tier 3 (Dự phòng có kiểm soát quyền riêng tư khi thiết bị thiếu ML Kit native, ví dụ Expo Go):
+ *   Google Gemini Vision (ưu tiên nếu có EXPO_PUBLIC_GEMINI_API_KEY) hoặc OCR.space Engine 2.
  */
 export class MLKitOCRDataSource implements IOCRDataSource {
   public static readonly SAMPLE_RECEIPTS: Record<string, string> = {
@@ -108,24 +171,39 @@ TỔNG THANH TOÁN: 104,000 VND`,
     }
 
     // CASE C: REAL IMAGE FROM CAMERA OR GALLERY
-    // Tier 1: Native Google ML Kit On-device Text Recognition (riêng tư, chạy hoàn toàn trên máy)
+    // Tier 1: Native Google ML Kit On-device Text Recognition (trích xuất toàn bộ text trên thiết bị)
+    let mlkitRan = false;
     try {
       const mlkitModule = await this.tryLoadNativeMLKit();
       if (mlkitModule && typeof mlkitModule.recognize === 'function') {
-        const nativeResult = await mlkitModule.recognize(imageUri);
-        if (nativeResult && nativeResult.text && nativeResult.text.trim().length > 3) {
-          const recognizedText = nativeResult.text.trim();
-          const lines = recognizedText.split('\n').map((l: string) => ({ text: l }));
-          return {
-            text: recognizedText,
-            blocks: nativeResult.blocks || [{ text: recognizedText, lines }],
-            imageUri,
-            ocrSource: 'mlkit',
-          };
+        mlkitRan = true;
+        const normalizedUri = normalizeLocalImageUri(imageUri);
+        const nativeResult = await mlkitModule.recognize(normalizedUri);
+        if (nativeResult) {
+          const extracted = extractFullTextFromMLKitResult(nativeResult);
+          if (extracted.text.length > 0) {
+            return {
+              text: extracted.text,
+              blocks: extracted.blocks,
+              imageUri,
+              ocrSource: 'mlkit',
+            };
+          }
         }
       }
     } catch {
-      // Native module không khả dụng (ví dụ Expo Go), chuyển sang tầng kế tiếp
+      // Native module không khả dụng (ví dụ Expo Go) hoặc đọc ảnh lỗi → chuyển tầng dự phòng
+      mlkitRan = false;
+    }
+
+    // Nếu ML Kit native đã chạy thành công nhưng ảnh hoàn toàn không có chữ
+    if (mlkitRan) {
+      return {
+        text: '',
+        blocks: [{ text: '', lines: [{ text: '' }] }],
+        imageUri,
+        ocrSource: 'none',
+      };
     }
 
     // Tier 2: Client-side Tesseract.js (chỉ chạy trên Web/Node, tránh treo Web Worker trên Hermes RN)
@@ -155,34 +233,67 @@ TỔNG THANH TOÁN: 104,000 VND`,
           }
         }
       } catch {
-        // Tiếp tục kiểm tra Cloud OCR nếu được cấu hình và người dùng đồng ý
+        // Tiếp tục kiểm tra tầng dự phòng đám mây nếu được cấu hình và người dùng đồng ý
       }
     }
 
-    // Tier 3: Cloud OCR.space Engine 2 (chỉ dùng key cấu hình qua .env và BẮT BUỘC có allowCloudOCR = true)
-    const apiKey = process.env.EXPO_PUBLIC_OCR_SPACE_API_KEY?.trim();
-    const isHttpUrl = Boolean(imageUri && (imageUri.startsWith('http://') || imageUri.startsWith('https://')));
-    if (apiKey && (base64Data || isHttpUrl)) {
+    // Tier 3: Tầng dự phòng đám mây (chỉ dùng key cấu hình qua .env và BẮT BUỘC có allowCloudOCR = true)
+    const canUseGeminiVision = isGeminiConfigured() && Boolean(base64Data?.trim());
+    const ocrSpaceKey = process.env.EXPO_PUBLIC_OCR_SPACE_API_KEY?.trim();
+    const isHttpUrl = Boolean(
+      imageUri && (imageUri.startsWith('http://') || imageUri.startsWith('https://'))
+    );
+    const canUseOcrSpace = Boolean(ocrSpaceKey && (base64Data || isHttpUrl));
+
+    if (canUseGeminiVision || canUseOcrSpace) {
       if (options?.allowCloudOCR !== true) {
         throw Object.assign(
-          new Error('Cần xác nhận trước khi gửi ảnh hóa đơn qua dịch vụ OCR trực tuyến.'),
+          new Error(
+            'Cần xác nhận trước khi gửi ảnh hóa đơn qua dịch vụ AI/OCR trực tuyến.'
+          ),
           { code: 'ocr/cloud-consent-required' }
         );
       }
-      try {
-        const cloudResult = await this.recognizeWithCloudVision(apiKey, base64Data, imageUri);
-        if (cloudResult && cloudResult.trim().length > 3) {
-          const recognizedText = cloudResult.trim();
+
+      if (canUseGeminiVision && base64Data) {
+        const geminiResult = await extractAndAnalyzeReceiptImageWithGemini(base64Data);
+        if (geminiResult && geminiResult.rawText && geminiResult.rawText.trim().length > 0) {
+          const recognizedText = geminiResult.rawText.trim();
           const lines = recognizedText.split('\n').map((l) => ({ text: l }));
           return {
             text: recognizedText,
             blocks: [{ text: recognizedText, lines }],
             imageUri,
-            ocrSource: 'cloud',
+            ocrSource: 'gemini',
+            preParsed: {
+              ...geminiResult,
+              imageUri,
+              ocrSource: 'gemini',
+            },
           };
         }
-      } catch {
-        // Cloud Vision thất bại (mất mạng hoặc quá tải)
+      }
+
+      if (canUseOcrSpace && ocrSpaceKey) {
+        try {
+          const cloudResult = await this.recognizeWithCloudVision(
+            ocrSpaceKey,
+            base64Data,
+            imageUri
+          );
+          if (cloudResult && cloudResult.trim().length > 3) {
+            const recognizedText = cloudResult.trim();
+            const lines = recognizedText.split('\n').map((l) => ({ text: l }));
+            return {
+              text: recognizedText,
+              blocks: [{ text: recognizedText, lines }],
+              imageUri,
+              ocrSource: 'cloud',
+            };
+          }
+        } catch {
+          // Cloud Vision thất bại (mất mạng hoặc quá tải)
+        }
       }
     }
 
@@ -210,7 +321,8 @@ TỔNG THANH TOÁN: 104,000 VND`,
       base64Payload = `data:image/jpeg;base64,${base64Payload}`;
     }
 
-    const isHttpUrl = imageUri && (imageUri.startsWith('http://') || imageUri.startsWith('https://'));
+    const isHttpUrl =
+      imageUri && (imageUri.startsWith('http://') || imageUri.startsWith('https://'));
 
     if (!base64Payload && !isHttpUrl) {
       return null;
@@ -263,6 +375,11 @@ TỔNG THANH TOÁN: 104,000 VND`,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private async tryLoadNativeMLKit(): Promise<any | null> {
     try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const rn = require('react-native');
+      if (!rn?.NativeModules?.TextRecognition) {
+        return null;
+      }
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       return require('@react-native-ml-kit/text-recognition')?.default || null;
     } catch {

@@ -1,6 +1,10 @@
 import { ParseReceiptTextUseCase } from '../src/domain/usecases/ocr/ParseReceiptTextUseCase';
 import { CalculateBudgetUseCase } from '../src/domain/usecases/expense/CalculateBudgetUseCase';
 import { MLKitOCRDataSource } from '../src/data/datasources/remote/ocr/MLKitOCRDataSource';
+import {
+  analyzeReceiptTextWithGemini,
+  normalizeReceiptDate,
+} from '../src/data/datasources/remote/ai/gemini_receipt';
 import { ExpenseItem } from '../src/domain/entities/expense';
 
 async function runTests() {
@@ -275,6 +279,75 @@ TỔNG CỘNG: 104,000 đ`;
     else process.env.EXPO_PUBLIC_OCR_SPACE_API_KEY = prevKey;
   }
   assert(consentBlocked, 'Chặn gửi ảnh hóa đơn lên Cloud OCR khi chưa có allowCloudOCR=true');
+
+  // 6. Gemini Receipt Analyzer (ML Kit text -> Gemini JSON parse)
+  console.log('\n--- Test 11: Gemini Receipt Analysis & Date Normalization ---');
+  assert(normalizeReceiptDate('2026-10-24') === '24/10/2026', 'Normalize ISO date to DD/MM/YYYY');
+  assert(normalizeReceiptDate('24-10-26') === '24/10/2026', 'Normalize short year to DD/MM/YYYY');
+  assert(normalizeReceiptDate('Oct 24, 2026') === '24/10/2026', 'Normalize English date to DD/MM/YYYY');
+  assert(normalizeReceiptDate('31/02/2026') === '', 'Reject invalid calendar date 31/02/2026');
+
+  const prevGeminiKey = process.env.EXPO_PUBLIC_GEMINI_API_KEY;
+  const prevFetch = globalThis.fetch;
+  process.env.EXPO_PUBLIC_GEMINI_API_KEY = 'test_dummy_gemini_key';
+  try {
+    globalThis.fetch = (async () => ({
+      ok: true,
+      json: async () => ({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    merchantName: 'Cộng Cà Phê Bạch Đằng',
+                    date: '2026-10-24',
+                    amount: 185000,
+                    category: 'FOOD',
+                    lineItems: [{ name: 'Cốt Dừa Cà Phê', quantity: 3, amount: 165000 }],
+                    confidence: 0.96,
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    })) as unknown as typeof fetch;
+
+    const geminiParsed = await analyzeReceiptTextWithGemini(congReceipt);
+    assert(geminiParsed !== null, 'Gemini parsed ML Kit text successfully');
+    assert(geminiParsed?.merchantName === 'Cộng Cà Phê Bạch Đằng', `Gemini merchant: ${geminiParsed?.merchantName}`);
+    assert(geminiParsed?.date === '24/10/2026', `Gemini date normalized: ${geminiParsed?.date}`);
+    assert(geminiParsed?.amount === 185000, `Gemini amount: ${geminiParsed?.amount}`);
+    assert(geminiParsed?.category === 'FOOD', `Gemini category: ${geminiParsed?.category}`);
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevGeminiKey === undefined) delete process.env.EXPO_PUBLIC_GEMINI_API_KEY;
+    else process.env.EXPO_PUBLIC_GEMINI_API_KEY = prevGeminiKey;
+  }
+
+  // Gemini Vision privacy gate when ML Kit native is unavailable (Expo Go)
+  let geminiConsentBlocked = false;
+  process.env.EXPO_PUBLIC_GEMINI_API_KEY = 'test_dummy_gemini_key';
+  const prevOcrKey2 = process.env.EXPO_PUBLIC_OCR_SPACE_API_KEY;
+  delete process.env.EXPO_PUBLIC_OCR_SPACE_API_KEY;
+  try {
+    const prevNav = (globalThis as { navigator?: unknown }).navigator;
+    Object.defineProperty(globalThis, 'navigator', { value: { product: 'ReactNative' }, configurable: true });
+    try {
+      await ocrSource.recognizeText('file:///receipt.jpg', 'dGVzdA==');
+    } catch (err) {
+      geminiConsentBlocked = (err as { code?: string })?.code === 'ocr/cloud-consent-required';
+    } finally {
+      Object.defineProperty(globalThis, 'navigator', { value: prevNav, configurable: true });
+    }
+  } finally {
+    if (prevGeminiKey === undefined) delete process.env.EXPO_PUBLIC_GEMINI_API_KEY;
+    else process.env.EXPO_PUBLIC_GEMINI_API_KEY = prevGeminiKey;
+    if (prevOcrKey2 !== undefined) process.env.EXPO_PUBLIC_OCR_SPACE_API_KEY = prevOcrKey2;
+  }
+  assert(geminiConsentBlocked, 'Chặn gửi ảnh hóa đơn lên Gemini Vision khi chưa có allowCloudOCR=true');
 
   console.log('\n====================================================');
   console.log(`🎉 TEST SUMMARY: ${passed}/${total} assertions passed!`);
