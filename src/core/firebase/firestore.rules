@@ -18,6 +18,11 @@ service cloud.firestore {
       );
     }
 
+    // Only the Admin SDK writes catalog overrides, archives and audit entries.
+    match /destinations/{id} {
+      allow read: if isAuthenticated();
+    }
+
     // 1. Users Collection
     match /users/{userId} {
       // Anyone authenticated can view public profiles
@@ -75,7 +80,8 @@ service cloud.firestore {
       // Feed is public to all authenticated users
       allow read: if isAuthenticated();
       // Users can only create posts under their own authorUid
-      allow create: if isAuthenticated() && request.resource.data.authorUid == request.auth.uid;
+      allow create: if isAuthenticated() && request.resource.data.authorUid == request.auth.uid
+        && !exists(/databases/$(database)/documents/hiddenPosts/$(postId));
       function countChanged(field, delta) {
         let value = request.resource.data[field];
         return value is int && value >= 0 && value == resource.data.get(field, 0) + delta;
@@ -116,8 +122,9 @@ service cloud.firestore {
       }
 
       match /comments/{commentId} {
-        allow read: if isAuthenticated();
+        allow read: if isAuthenticated() && exists(/databases/$(database)/documents/posts/$(postId));
         allow create: if isAuthenticated() && request.resource.data.authorUid == request.auth.uid
+          && !exists(/databases/$(database)/documents/posts/$(postId)/hiddenComments/$(commentId))
           && request.resource.data.body is string && request.resource.data.body.size() > 0
           && getAfter(/databases/$(database)/documents/posts/$(postId)).data.lastCommentId == commentId;
         allow delete: if isAuthenticated() && resource.data.authorUid == request.auth.uid;

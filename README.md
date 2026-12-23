@@ -247,3 +247,7 @@ export interface SyncQueueItem {
    * Không commit trực tiếp lên `main` hoặc `develop`.
    * Mọi PR gửi vào `develop` phải được ít nhất **Trần Quang Việt (Core)** hoặc **Phạm Ngọc Đức (Lead)** review và duyệt.
    * CI tự động chạy kiểm tra lint và build trước khi cho phép merge.
+
+## Web quản trị Sofaka
+
+Dùng Node 24, chạy `npm ci --prefix admin` rồi `npm run demo --prefix admin` để xem dữ liệu mẫu ở [127.0.0.1:4173](http://127.0.0.1:4173). Xem [cấu hình Firebase Admin, phân quyền và kiểm thử](admin/README.md) để vận hành với dữ liệu thật.

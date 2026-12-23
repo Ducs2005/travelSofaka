@@ -53,3 +53,21 @@ test('Thẻ địa điểm từ bảng tin dùng chung ID với Explore, giữ �
   assert.equal(other.id, resolvePlace({ title: 'Mui  Ne' })?.id);
   assert.deepEqual(exploreResults({ query: 'mui ne', category: 'All', savedOnly: true, cheapest: false }, [other]), [other]);
 });
+
+test('Danh mục từ quản trị ghi đè theo ID, ẩn và thêm điểm mà vẫn giữ bản gốc', async () => {
+  const { applyCatalog, bundledDestinations } = await import('../src/presentation/screens/explore/destinations');
+  const original = bundledDestinations[0];
+  try {
+    applyCatalog([
+      { ...original, hidden: true },
+      { ...bundledDestinations[1], dailyBudget: 123000, hidden: false },
+      { ...original, id: 'new', name: 'Biển mới', title: 'New Beach', hidden: false },
+    ]);
+    assert.deepEqual(ids('Đà Nẵng'), []);
+    assert.equal(filterDestinations('hoi an', 'All')[0].dailyBudget, 123000);
+    assert.equal(resolvePlace({ title: 'bien moi' })?.id, 'new');
+  } finally {
+    applyCatalog([]);
+  }
+  assert.equal(ids('da nang')[0], original.id);
+});
