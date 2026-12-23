@@ -5,4 +5,6 @@ export * from './Badge';
 export * from './ScreenContainer';
 export * from './BottomNavBar';
 export * from './MonochromeIcons';
+export * from './AvatarCircle';
+export * from './TripMembersModal';
 

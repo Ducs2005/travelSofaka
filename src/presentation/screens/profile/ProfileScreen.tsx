@@ -24,7 +24,7 @@ import {
   Platform,
 } from 'react-native';
 import { palette, typography, radii, spacing } from '@/core/theme';
-import { Card, Badge, Button } from '@/presentation/components/common';
+import { Card, Badge, Button, AvatarCircle } from '@/presentation/components/common';
 import { useAuthStore } from '@/presentation/stores/authStore';
 import { useSocialStore } from '@/presentation/stores/socialStore';
 import { useAppNavigation } from '@/presentation/navigation/NavigationContext';
@@ -163,7 +163,7 @@ const EditProfileModal: React.FC<EditProfileModalProps> = ({
 export const ProfileScreen: React.FC = () => {
   const { navigate } = useAppNavigation();
   const { user, logout } = useAuthStore();
-  const { posts } = useSocialStore();
+  const { posts, deletePost } = useSocialStore();
   const { trips, selectTrip, isLoading: loadingTrips } = useTripStore();
   const history = trips.filter(t => tripStatus(t) === 'Đã kết thúc')
     .sort((a, b) => tripDate(b.endDate).getTime() - tripDate(a.endDate).getTime());
@@ -183,7 +183,7 @@ export const ProfileScreen: React.FC = () => {
       if (mounted) setCached(items);
     }).catch(() => undefined);
     return () => { mounted = false; };
-  }, [uid]);
+  }, [uid, posts.length]);
   const myPosts = useMemo(() => {
     const mine = [...cached, ...posts].filter(p => p.authorUid === uid);
     return [...new Map(mine.map(p => [p.id, p])).values()].sort((a,b) => b.createdAt - a.createdAt);
@@ -230,10 +230,7 @@ export const ProfileScreen: React.FC = () => {
         {/* ── Header Card ── */}
         <Card style={styles.headerCard}>
           <View style={styles.profileHeader}>
-            {user.avatarUrl ? <Image source={{ uri: user.avatarUrl }} style={styles.avatar} /> :
-              <View style={[styles.avatar, styles.initials]}>
-                <Text style={styles.profileName}>{user.displayName.trim().charAt(0).toUpperCase()}</Text>
-              </View>}
+            <AvatarCircle uri={user.avatarUrl} name={user.displayName} size={64} style={styles.avatar} />
             <View style={{ flex: 1 }}>
               <Text style={styles.profileName}>{user.displayName}</Text>
               <Text style={styles.profileEmail} numberOfLines={1}>
@@ -413,6 +410,27 @@ export const ProfileScreen: React.FC = () => {
                 setPostId(undefined);
                 navigate('DESTINATION_DETAILS', { title: selectedPost.destinationTag, image: selectedPost.imageUrl });
               }} />
+              <Button
+                title="Xóa bài viết"
+                variant="secondary"
+                onPress={() => {
+                  Alert.alert('Xóa bài viết?', 'Bạn có chắc muốn xóa bài viết này không?', [
+                    { text: 'Hủy', style: 'cancel' },
+                    {
+                      text: 'Xóa',
+                      style: 'destructive',
+                      onPress: async () => {
+                        try {
+                          await deletePost(selectedPost.id);
+                          setPostId(undefined);
+                        } catch {
+                          Alert.alert('Không thể xóa', 'Vui lòng thử lại sau.');
+                        }
+                      },
+                    },
+                  ]);
+                }}
+              />
               <Button title="Đóng" variant="outline" onPress={() => setPostId(undefined)} />
             </ScrollView>
           </View>

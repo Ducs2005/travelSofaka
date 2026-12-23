@@ -1,6 +1,6 @@
 import { displayError } from '@/core/utils/display';
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, Image, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, Image, ActivityIndicator, Platform, TouchableOpacity, TurboModuleRegistry } from 'react-native';
 import { palette, typography, radii, spacing } from '@/core/theme';
 import { Button, Card, Input, Badge } from '@/presentation/components/common';
 import { useAppNavigation } from '@/presentation/navigation/NavigationContext';
@@ -43,8 +43,12 @@ export const LoginScreen: React.FC = () => {
   const [password, setPassword] = useState('');
   const [isRegisterMode, setIsRegisterMode] = useState(false);
   const [displayName, setDisplayName] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [resetMode, setResetMode] = useState(false);
   const [resetSent, setResetSent] = useState(false);
+
+  const isExpoGoMissingGoogle =
+    Platform.OS !== 'web' && !TurboModuleRegistry.get('RNGoogleSignin');
 
   const toggleReset = () => {
     if (useAuthStore.getState().isLoading) return;
@@ -154,6 +158,7 @@ export const LoginScreen: React.FC = () => {
           <Input
             label="Tên hiển thị"
             value={displayName}
+            editable={!isLoading}
             onChangeText={setDisplayName}
             placeholder="Nguyễn Văn A"
             autoCapitalize="words"
@@ -178,9 +183,15 @@ export const LoginScreen: React.FC = () => {
           <Input
             label="Mật khẩu"
             value={password}
+            editable={!isLoading}
             onChangeText={setPassword}
             placeholder={isRegisterMode ? 'Ít nhất 6 ký tự' : 'Nhập mật khẩu'}
-            secureTextEntry
+            secureTextEntry={!showPassword}
+            rightElement={
+              <TouchableOpacity onPress={() => setShowPassword((prev) => !prev)} hitSlop={8}>
+                <Text style={styles.togglePasswordText}>{showPassword ? 'Ẩn' : 'Hiện'}</Text>
+              </TouchableOpacity>
+            }
           />
         )}
 
@@ -207,15 +218,27 @@ export const LoginScreen: React.FC = () => {
             {resetMode ? 'Quay lại đăng nhập' : 'Quên mật khẩu?'}
           </Text>
         )}
-        {!isLoading && !resetMode && !isRegisterMode && (
-          <Button
-            title="Đăng nhập bằng Google"
-            variant="outline"
-            icon={<Image source={require('../../../../assets/google-g.png')} style={styles.googleIcon} accessible={false} />}
-            style={styles.googleButton}
-            textStyle={styles.googleButtonText}
-            onPress={handleGoogleLogin}
-          />
+        {!isLoading && !resetMode && (
+          <>
+            <View style={styles.dividerRow}>
+              <View style={styles.dividerLine} />
+              <Text style={styles.dividerText}>hoặc</Text>
+              <View style={styles.dividerLine} />
+            </View>
+            <Button
+              title={isRegisterMode ? 'Tiếp tục bằng Google' : 'Đăng nhập bằng Google'}
+              variant="outline"
+              icon={<Image source={require('../../../../assets/google-g.png')} style={styles.googleIcon} accessible={false} />}
+              style={styles.googleButton}
+              textStyle={styles.googleButtonText}
+              onPress={handleGoogleLogin}
+            />
+            {isExpoGoMissingGoogle && (
+              <Text style={styles.expoGoNote}>
+                Lưu ý: Trên Expo Go hãy dùng Email/Mật khẩu; Google Sign-In hoạt động trên Web và bản APK/Dev Build.
+              </Text>
+            )}
+          </>
         )}
         {!isLoading && !resetMode && (
           <Text style={styles.footerPrompt}>
@@ -301,6 +324,33 @@ const styles = StyleSheet.create({
     color: '#1F1F1F',
     fontSize: typography.fontSizes.sm,
     fontWeight: typography.fontWeights.medium,
+  },
+  togglePasswordText: {
+    color: palette.teal[700],
+    fontSize: typography.fontSizes.xs,
+    fontWeight: typography.fontWeights.bold,
+  },
+  dividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginVertical: spacing.sm,
+  },
+  dividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: palette.slate[200],
+  },
+  dividerText: {
+    fontSize: typography.fontSizes.xs,
+    color: palette.slate[500],
+  },
+  expoGoNote: {
+    fontSize: typography.fontSizes['2xs'],
+    color: palette.slate[500],
+    textAlign: 'center',
+    marginTop: spacing.xs,
+    lineHeight: 16,
   },
   footerPrompt: {
     textAlign: 'center',

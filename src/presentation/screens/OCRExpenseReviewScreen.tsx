@@ -40,6 +40,7 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
 
   const { addExpense, latestOCRResult, scanTripId } = useExpenseStore();
   const activeTrip = useTripStore(state => state.activeTrip);
+  const memberLabels = useTripStore(state => state.memberLabels);
   const user = useAuthStore(state => state.user);
   const [originalId] = useState(scanTripId);
   const saving = React.useRef(false);
@@ -55,7 +56,9 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
     rawText: '',
   };
 
-  const [merchantName, setMerchantName] = useState<string>(scanData.merchantName || '');
+  const initialMerchant =
+    scanData.merchantName === 'Hóa đơn chưa nhận diện' ? '' : (scanData.merchantName || '');
+  const [merchantName, setMerchantName] = useState<string>(initialMerchant);
   const [date, setDate] = useState<string>(displayDate(scanData.date || ''));
   const [amountStr, setAmountStr] = useState<string>(
     scanData.amount > 0 ? scanData.amount.toLocaleString('vi-VN') : ''
@@ -197,7 +200,12 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
             {/* DATE & AMOUNT (2 COLUMNS) */}
             <View style={styles.twoColRow}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.fieldLabel}>NGÀY</Text>
+                <View style={styles.dateLabelRow}>
+                  <Text style={styles.fieldLabel}>NGÀY</Text>
+                  <TouchableOpacity onPress={() => setDate(displayDate(new Date()))} hitSlop={6}>
+                    <Text style={styles.todayChip}>Hôm nay</Text>
+                  </TouchableOpacity>
+                </View>
                 <TextInput
                   style={styles.inputBox}
                   value={date}
@@ -260,7 +268,8 @@ export const OCRExpenseReviewScreen: React.FC<OCRExpenseReviewScreenProps> = ({
                             : styles.splitChipTextInactive,
                         ]}
                       >
-                        {isChecked ? '✓ ' : '+ '}{friend === user?.uid ? 'Bạn' : friend}
+                        {isChecked ? '✓ ' : '+ '}
+                        {friend === user?.uid ? 'Bạn' : memberLabels[friend] || friend}
                         {isChecked && numericAmount > 0 ? ' · ' + money(shares[friend]) : ''}
                       </Text>
                     </TouchableOpacity>
@@ -393,6 +402,17 @@ const styles = StyleSheet.create({
   twoColRow: {
     flexDirection: 'row',
     gap: 12,
+  },
+  dateLabelRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  todayChip: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: palette.teal[700],
   },
   inputBox: {
     backgroundColor: palette.slate[50],

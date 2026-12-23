@@ -17,6 +17,10 @@ export const TripPlannerScreen: React.FC = () => {
   const { editId } = draft;
   const activeTrip = current?.id === editId ? current : null;
   const [newActivityTitle, setNewActivityTitle] = useState('');
+  const [newActivityTime, setNewActivityTime] = useState('09:00');
+  const [newActivityLocation, setNewActivityLocation] = useState('');
+  const [newActivityCost, setNewActivityCost] = useState('');
+  const [draftActivities, setDraftActivities] = useState<Activity[]>([]);
   const [tripTitle, setTripTitle] = useState(draft.title);
   const [destination, setDestination] = useState(draft.destination);
   const destinations = Array.from(new Set(destination.split(',').map(item => item.trim()).filter(Boolean)));
@@ -30,23 +34,70 @@ export const TripPlannerScreen: React.FC = () => {
   const [retryAI, setRetryAI] = useState(false);
   const [editingActivityId, setEditingActivityId] = useState<string | null>(null);
   const [editingActivityTitle, setEditingActivityTitle] = useState('');
+  const [editingActivityTime, setEditingActivityTime] = useState('09:00');
+  const [editingActivityCost, setEditingActivityCost] = useState('0');
+
+  const currentActivities = activeTrip ? activeTrip.activities : draftActivities;
+  const totalEstimated = currentActivities.reduce((sum, a) => sum + (a.estimatedCost ?? 0), 0);
+  const numericBudget = Number(budget.replace(/[\s,.]/g, '')) || 0;
 
   const handleAddActivity = async () => {
-    if (!newActivityTitle.trim() || !activeTrip) return;
-    try {
-      await addActivity({
-        id: 'act_' + Date.now(),
-        tripId: activeTrip.id,
-        dayIndex: selectedDayIndex,
-        time: '10:00',
-        title: newActivityTitle.trim(),
-        locationName: activeTrip.destinations[0],
-        estimatedCost: 100000,
-        isCompleted: false,
-      });
+    if (!newActivityTitle.trim()) return;
+    const parsedCost = Number(newActivityCost.replace(/[^\d]/g, '')) || 0;
+    const normalizedTime = /^\d{1,2}:\d{2}$/.test(newActivityTime.trim()) ? newActivityTime.trim().padStart(5, '0') : '09:00';
+    const activity: Activity = {
+      id: 'act_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+      tripId: activeTrip?.id ?? '',
+      dayIndex: selectedDayIndex,
+      time: normalizedTime,
+      title: newActivityTitle.trim(),
+      locationName: newActivityLocation.trim() || destinations[0] || '',
+      estimatedCost: parsedCost,
+      isCompleted: false,
+    };
+
+    if (!activeTrip) {
+      setDraftActivities((prev) => [...prev, activity]);
       setNewActivityTitle('');
+      setNewActivityLocation('');
+      setNewActivityCost('');
+      return;
+    }
+
+    try {
+      await addActivity(activity);
+      setNewActivityTitle('');
+      setNewActivityLocation('');
+      setNewActivityCost('');
     } catch {
       Alert.alert('Lưu chưa thành công', 'Không thể lưu hoạt động vào chuyến đi.');
+    }
+  };
+
+  const commitSave = async (withAI: boolean, count: number, amount: number, start: Date) => {
+    const end = new Date(start);
+    end.setDate(end.getDate() + count - 1);
+    setPlannerError('');
+    try {
+      await savePlan(
+        {
+          title: tripTitle.trim(),
+          destinations,
+          budgetTotal: amount,
+          startDate: displayDate(start),
+          endDate: displayDate(end),
+        },
+        editId,
+        withAI
+          ? { days: count, preferences, useAI: true }
+          : !editId && draftActivities.length > 0
+          ? { draftActivities }
+          : undefined
+      );
+      navigate('TRIP_DETAILS');
+    } catch (error) {
+      setRetryAI(withAI);
+      setPlannerError(displayError(error, 'Không lưu được chuyến đi.'));
     }
   };
 
@@ -61,26 +112,41 @@ export const TripPlannerScreen: React.FC = () => {
       setPlannerError('Kiểm tra tên, điểm đến, ngày khởi hành (ngày/tháng/năm), số ngày (1–14) và ngân sách dương.');
       return;
     }
-    const end = new Date(start);
-    end.setDate(end.getDate() + count - 1);
-    setPlannerError('');
-    try {
-      await savePlan({
-        title: tripTitle.trim(), destinations, budgetTotal: amount,
-        startDate: displayDate(start), endDate: displayDate(end),
-      }, editId, withAI ? { days: count, preferences } : undefined);
-      navigate('TRIP_DETAILS');
-    } catch (error) {
-      setRetryAI(withAI);
-      setPlannerError(displayError(error, 'Không lưu được chuyến đi.'));
+
+    const overflowCount = !withAI ? currentActivities.filter((a) => a.dayIndex > count).length : 0;
+    if (overflowCount > 0) {
+      Alert.alert(
+        'Rút ngắn số ngày chuyến đi?',
+        `Có ${overflowCount} hoạt động nằm sau Ngày ${count} sẽ được lược bỏ khi lưu. Bạn muốn tiếp tục?`,
+        [
+          { text: 'Hủy', style: 'cancel' },
+          { text: 'Tiếp tục lưu', style: 'destructive', onPress: () => void commitSave(false, count, amount, start) },
+        ]
+      );
+      return;
     }
+    await commitSave(withAI, count, amount, start);
   };
 
   const handleEditActivity = async (activity: Activity) => {
     if (editingActivityId === activity.id) {
       if (!editingActivityTitle.trim()) return;
+      const parsedCost = Number(editingActivityCost.replace(/[^\d]/g, '')) || 0;
+      const normalizedTime = /^\d{1,2}:\d{2}$/.test(editingActivityTime.trim()) ? editingActivityTime.trim().padStart(5, '0') : activity.time;
+      const updated: Activity = {
+        ...activity,
+        title: editingActivityTitle.trim(),
+        time: normalizedTime,
+        estimatedCost: parsedCost,
+      };
+      if (!activeTrip) {
+        setDraftActivities((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+        setEditingActivityId(null);
+        setEditingActivityTitle('');
+        return;
+      }
       try {
-        await updateActivity({ ...activity, title: editingActivityTitle.trim() });
+        await updateActivity(updated);
         setEditingActivityId(null);
         setEditingActivityTitle('');
       } catch {
@@ -90,11 +156,13 @@ export const TripPlannerScreen: React.FC = () => {
     }
     setEditingActivityId(activity.id);
     setEditingActivityTitle(activity.title);
+    setEditingActivityTime(activity.time);
+    setEditingActivityCost(String(activity.estimatedCost ?? 0));
   };
 
   const visibleDayCount = Math.max(
     Math.min(Number(days) || 1, 14),
-    ...(activeTrip?.activities ?? []).map((activity) => activity.dayIndex),
+    ...currentActivities.map((activity) => activity.dayIndex),
     1,
   );
 
@@ -128,8 +196,7 @@ export const TripPlannerScreen: React.FC = () => {
           </View>
         </Card>
 
-        {activeTrip && <>
-        {/* Day Selector */}
+        {/* Day Selector (hoạt động cho cả chuyến mới lẫn chuyến đang sửa) */}
         <View style={styles.daySelector}>
           {Array.from({ length: visibleDayCount }, (_, index) => index + 1).map((day) => (
             <TouchableOpacity
@@ -155,20 +222,48 @@ export const TripPlannerScreen: React.FC = () => {
         {/* Day Activities */}
         <Card style={styles.activitiesCard}>
           <Text style={styles.sectionTitle}>Lịch trình ngày {selectedDayIndex}</Text>
-          {(activeTrip?.activities ?? [])
+          {totalEstimated > 0 && (
+            <Text style={numericBudget > 0 && totalEstimated > numericBudget ? styles.warningText : styles.helperText}>
+              Tổng chi phí dự kiến: {totalEstimated.toLocaleString('vi-VN')} ₫
+              {numericBudget > 0 && totalEstimated > numericBudget
+                ? ` (vượt ngân sách ${numericBudget.toLocaleString('vi-VN')} ₫)`
+                : ''}
+            </Text>
+          )}
+          {currentActivities
             .filter((a) => a.dayIndex === selectedDayIndex)
             .map((act) => (
               <View key={act.id} style={styles.activityItem}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.activityTime}>{displayTime(act.time)} · {act.locationName ?? destination}</Text>
-                  {editingActivityId === act.id ? <Input value={editingActivityTitle} onChangeText={setEditingActivityTitle} containerStyle={{ marginTop: spacing.xs, marginBottom: 0 }} /> : <Text style={styles.activityTitle}>{act.title}</Text>}
-                  {typeof act.estimatedCost === 'number' && <Text style={styles.activityCost}>{act.estimatedCost.toLocaleString('vi-VN')} ₫</Text>}
+                  <Text style={styles.activityTime}>{displayTime(act.time)} · {act.locationName || destination}</Text>
+                  {editingActivityId === act.id ? (
+                    <View style={{ gap: spacing.xs, marginTop: spacing.xs }}>
+                      <Input value={editingActivityTitle} onChangeText={setEditingActivityTitle} placeholder="Tên hoạt động" containerStyle={{ marginBottom: 0 }} />
+                      <View style={styles.rowGrid}>
+                        <View style={styles.gridBox}>
+                          <Input value={editingActivityTime} onChangeText={setEditingActivityTime} placeholder="09:00" containerStyle={{ marginBottom: 0 }} />
+                        </View>
+                        <View style={styles.gridBox}>
+                          <Input value={editingActivityCost} onChangeText={setEditingActivityCost} keyboardType="number-pad" placeholder="Chi phí (₫)" containerStyle={{ marginBottom: 0 }} />
+                        </View>
+                      </View>
+                    </View>
+                  ) : (
+                    <Text style={styles.activityTitle}>{act.title}</Text>
+                  )}
+                  {typeof act.estimatedCost === 'number' && act.estimatedCost > 0 && (
+                    <Text style={styles.activityCost}>{act.estimatedCost.toLocaleString('vi-VN')} ₫</Text>
+                  )}
                 </View>
                 <View style={styles.activityActions}>
                   <TouchableOpacity onPress={() => void handleEditActivity(act)}><Text style={styles.activityAction}>{editingActivityId === act.id ? 'Lưu' : 'Sửa'}</Text></TouchableOpacity>
                   <TouchableOpacity onPress={() => Alert.alert('Xóa hoạt động?', act.title, [
                     { text: 'Hủy', style: 'cancel' },
                     { text: 'Xóa', style: 'destructive', onPress: async () => {
+                      if (!activeTrip) {
+                        setDraftActivities((prev) => prev.filter((item) => item.id !== act.id));
+                        return;
+                      }
                       try { await removeActivity(act.id); }
                       catch { Alert.alert('Không thể xóa hoạt động.'); }
                     } },
@@ -183,15 +278,40 @@ export const TripPlannerScreen: React.FC = () => {
             onChangeText={setNewActivityTitle}
             containerStyle={{ marginTop: spacing.md }}
           />
+          <View style={styles.rowGrid}>
+            <View style={styles.gridBox}>
+              <Input
+                label="GIỜ (HH:MM)"
+                placeholder="09:00"
+                value={newActivityTime}
+                onChangeText={setNewActivityTime}
+                containerStyle={{ marginBottom: 0 }}
+              />
+            </View>
+            <View style={styles.gridBox}>
+              <Input
+                label="CHI PHÍ DỰ KIẾN (₫)"
+                placeholder="0"
+                value={newActivityCost}
+                onChangeText={setNewActivityCost}
+                keyboardType="number-pad"
+                containerStyle={{ marginBottom: 0 }}
+              />
+            </View>
+          </View>
+          <Input
+            label="ĐỊA ĐIỂM (tùy chọn)"
+            placeholder={destinations[0] || 'Nhập địa điểm cụ thể'}
+            value={newActivityLocation}
+            onChangeText={setNewActivityLocation}
+          />
           <Button
             title="+ Thêm hoạt động"
             variant="outline"
             size="sm"
-            onPress={handleAddActivity}
+            onPress={() => void handleAddActivity()}
           />
         </Card>
-
-        </>}
         <Button
           title={isLoading ? "Đang lưu…" : "Lưu và mở chuyến đi"}
           variant="secondary"
@@ -218,6 +338,13 @@ const styles = StyleSheet.create({
     color: palette.slate[500],
     fontSize: typography.fontSizes['2xs'],
     marginTop: spacing.xs,
+    marginBottom: spacing.xs,
+  },
+  warningText: {
+    color: '#B45309',
+    fontSize: typography.fontSizes.xs,
+    fontWeight: typography.fontWeights.bold,
+    marginBottom: spacing.xs,
   },
   scroll: {
     gap: spacing.base,

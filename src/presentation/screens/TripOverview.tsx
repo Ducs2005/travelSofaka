@@ -60,6 +60,7 @@ export function TripPicker({ createTrip }: { createTrip: () => void }) {
 const budget = new CalculateBudgetUseCase();
 export function SpendingBreakdown({ expenses }: { expenses: ExpenseItem[] }) {
   const uid = useAuthStore(state => state.user?.uid);
+  const memberLabels = useTripStore(state => state.memberLabels);
   const { categoryBreakdown, memberSplitSummary, totalSpent } = budget.execute(0, expenses);
   const rows = Object.entries(categoryBreakdown).filter(([, value]) => value > 0).sort((a, b) => b[1] - a[1]);
   if (!totalSpent) return <Text style={s.muted}>Chưa có khoản chi nào cho chuyến này.</Text>;
@@ -81,7 +82,9 @@ export function SpendingBreakdown({ expenses }: { expenses: ExpenseItem[] }) {
       <Text style={s.heading}>Phần chi của từng người</Text>
       {Object.entries(memberSplitSummary).map(([member, value]) => (
         <View style={s.row} key={member}>
-          <Text style={[s.label, s.member]} selectable>{member === uid ? 'Bạn' : member}</Text>
+          <Text style={[s.label, s.member]} selectable>
+            {member === uid ? 'Bạn' : memberLabels[member] || member}
+          </Text>
           <Text style={s.teal}>{money(value)}</Text>
         </View>
       ))}

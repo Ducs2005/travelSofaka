@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState } from 'react';
 import {
   ScrollView,
   View,
@@ -17,7 +17,7 @@ import {
   LightbulbIcon,
 } from '@/presentation/components/common/MonochromeIcons';
 import { useExpenseStore } from '@/presentation/stores/expenseStore';
-import { OCRScanResult } from '@/domain/repositories/expense_repository';
+import { OCRScanOptions, OCRScanResult } from '@/domain/repositories/expense_repository';
 
 interface ReceiptScannerScreenProps {
   onClose?: () => void;
@@ -29,7 +29,7 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
   onScanComplete,
 }) => {
 
-  const { scanReceipt, isScanningOCR, setLatestOCRResult } = useExpenseStore();
+  const { scanReceipt, isScanningOCR, setLatestOCRResult, startManualEntry } = useExpenseStore();
   const [originalId] = useState(useExpenseStore.getState().tripId);
   const [capturedImageUri, setCapturedImageUri] = useState<string | null>(null);
   const [capturedBase64, setCapturedBase64] = useState<string | null>(null);
@@ -38,18 +38,22 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
     'Đang quét & nhận diện hóa đơn thực tế...'
   );
 
-  const hasAutoLaunchedRef = useRef(false);
-
-  // Auto-launch Camera on Screen Mount
-  useEffect(() => {
-    if (!hasAutoLaunchedRef.current) {
-      hasAutoLaunchedRef.current = true;
-      const timer = setTimeout(() => {
-        handleLaunchCamera();
-      }, 150);
-      return () => clearTimeout(timer);
-    }
-  }, []);
+  const openManualDraft = (imageUri?: string) => {
+    if (!originalId || originalId !== useExpenseStore.getState().tripId) return;
+    startManualEntry();
+    const manual: OCRScanResult = {
+      merchantName: '',
+      date: '',
+      amount: 0,
+      confidence: 0,
+      category: 'FOOD',
+      rawText: '',
+      imageUri,
+      ocrSource: 'none',
+    };
+    setLatestOCRResult(manual);
+    onScanComplete?.(manual);
+  };
 
   // 1. Launch Real Device Camera
   const handleLaunchCamera = async () => {
@@ -112,49 +116,63 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
     }
   };
 
-  // 3. Process the actual receipt via OCR
-  const processRealReceipt = async (imageUri: string, base64?: string) => {
+  // 3. Process the actual receipt via OCR (kiểm soát quyền riêng tư Cloud OCR và kết quả rỗng)
+  const processRealReceipt = async (imageUri: string, base64?: string, options?: OCRScanOptions) => {
     if (!originalId || originalId !== useExpenseStore.getState().tripId) {
       Alert.alert('Chọn lại chuyến đi', 'Chuyến đi đã thay đổi.');
       return;
     }
     setIsProcessing(true);
-    setProcessingStatusText('Đang đọc hóa đơn…');
+    setProcessingStatusText(
+      options?.allowCloudOCR ? 'Đang nhận diện qua dịch vụ OCR trực tuyến…' : 'Đang đọc hóa đơn trên thiết bị…'
+    );
 
     try {
-      const result = await scanReceipt(imageUri, base64);
-      setProcessingStatusText('Trích xuất thành công!');
+      const result = await scanReceipt(imageUri, base64, options);
+      const unreadable =
+        !result.rawText?.trim() ||
+        result.ocrSource === 'none' ||
+        (result.amount <= 0 && result.confidence <= 0.15);
 
+      if (unreadable) {
+        setIsProcessing(false);
+        Alert.alert(
+          'Chưa đọc được rõ hóa đơn',
+          'Không nhận diện được thông tin hóa đơn từ ảnh này (hoặc thiết bị chưa có module OCR nội bộ). Bạn muốn chụp lại hay tự nhập thông tin?',
+          [
+            { text: 'Tự nhập thông tin', onPress: () => openManualDraft(imageUri) },
+            { text: 'Chụp lại', onPress: handleLaunchCamera },
+          ]
+        );
+        return;
+      }
+
+      setProcessingStatusText('Trích xuất thành công!');
       setTimeout(() => {
         setIsProcessing(false);
         if (onScanComplete && originalId === useExpenseStore.getState().scanTripId) {
           onScanComplete(result);
         }
-      }, 500);
-    } catch {
+      }, 400);
+    } catch (error) {
       setIsProcessing(false);
+      if ((error as { code?: string } | null)?.code === 'ocr/cloud-consent-required') {
+        Alert.alert(
+          'Xác nhận gửi ảnh hóa đơn',
+          'Thiết bị hiện không có ML Kit nhận diện trực tiếp (ví dụ đang chạy Expo Go). Bạn có đồng ý gửi ảnh hóa đơn này qua dịch vụ OCR trực tuyến để bóc tách chữ không?',
+          [
+            { text: 'Tự nhập thủ công', style: 'cancel', onPress: () => openManualDraft(imageUri) },
+            { text: 'Đồng ý gửi', onPress: () => void processRealReceipt(imageUri, base64, { allowCloudOCR: true }) },
+          ]
+        );
+        return;
+      }
+
       Alert.alert(
         'Lỗi nhận diện',
         'Không thể nhận diện văn bản từ ảnh. Bạn vẫn có thể nhập thông tin hóa đơn thủ công.',
         [
-          {
-            text: 'Nhập thủ công',
-            onPress: () => {
-              if (onScanComplete && originalId === useExpenseStore.getState().scanTripId) {
-                const manual: OCRScanResult = {
-                  merchantName: 'Hóa đơn chưa nhận diện',
-                  date: '',
-                  amount: 0,
-                  confidence: 0,
-                  category: 'OTHER',
-                  rawText: '',
-                  imageUri,
-                };
-                setLatestOCRResult(manual);
-                onScanComplete(manual);
-              }
-            },
-          },
+          { text: 'Nhập thủ công', onPress: () => openManualDraft(imageUri) },
           { text: 'Chụp lại', onPress: handleLaunchCamera },
         ]
       );
@@ -296,6 +314,14 @@ export const ReceiptScannerScreen: React.FC<ReceiptScannerScreenProps> = ({
               ? 'Quét lại ảnh này'
               : 'Chụp hóa đơn'}
           </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.manualFallbackBtn}
+          disabled={isProcessing || isScanningOCR}
+          onPress={() => openManualDraft(capturedImageUri || undefined)}
+        >
+          <Text style={styles.manualFallbackText}>Nhập chi phí thủ công không cần quét</Text>
         </TouchableOpacity>
       </View>
     </ScrollView>
@@ -536,5 +562,14 @@ const styles = StyleSheet.create({
     color: palette.common.white,
     fontSize: 14,
     fontWeight: '800',
+  },
+  manualFallbackBtn: {
+    alignItems: 'center',
+    paddingVertical: 8,
+  },
+  manualFallbackText: {
+    color: palette.teal[300],
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

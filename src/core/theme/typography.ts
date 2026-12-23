@@ -1,30 +1,30 @@
-import { TextStyle, Platform } from 'react-native';
+import { Platform } from 'react-native';
 
 export const fontFamilies = {
   regular: Platform.select({
-    ios: 'PlusJakartaSans-Regular',
-    android: 'PlusJakartaSans-Regular',
+    ios: 'System',
+    android: 'sans-serif',
     default: 'sans-serif',
   }),
   medium: Platform.select({
-    ios: 'PlusJakartaSans-Medium',
-    android: 'PlusJakartaSans-Medium',
+    ios: 'System',
+    android: 'sans-serif-medium',
     default: 'sans-serif-medium',
   }),
   semibold: Platform.select({
-    ios: 'PlusJakartaSans-SemiBold',
-    android: 'PlusJakartaSans-SemiBold',
+    ios: 'System',
+    android: 'sans-serif-medium',
     default: 'sans-serif',
   }),
   bold: Platform.select({
-    ios: 'PlusJakartaSans-Bold',
-    android: 'PlusJakartaSans-Bold',
-    default: 'sans-serif-bold',
+    ios: 'System',
+    android: 'sans-serif',
+    default: 'sans-serif',
   }),
   extrabold: Platform.select({
-    ios: 'PlusJakartaSans-ExtraBold',
-    android: 'PlusJakartaSans-ExtraBold',
-    default: 'sans-serif-bold',
+    ios: 'System',
+    android: 'sans-serif',
+    default: 'sans-serif',
   }),
 };
 

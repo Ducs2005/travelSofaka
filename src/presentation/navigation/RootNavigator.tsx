@@ -1,7 +1,16 @@
 import { ScreenContainer } from '@/presentation/components/common';
-import React from 'react';
-import { View, StyleSheet, ScrollView } from 'react-native';
-import { palette, spacing } from '@/core/theme';
+import React, { useEffect } from 'react';
+import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { palette, spacing, typography } from '@/core/theme';
+import { useAuthStore } from '@/presentation/stores/authStore';
 import { useAppNavigation } from './NavigationContext';
 import { BottomTabBar } from './BottomTabBar';
 import {
@@ -19,6 +28,25 @@ import {
 
 export const RootNavigator: React.FC = () => {
   const { currentScreen, navigate, goBack } = useAppNavigation();
+  const isAuthReady = useAuthStore((state) => state.isAuthReady);
+  const initAuthSession = useAuthStore((state) => state.initAuthSession);
+
+  useEffect(() => initAuthSession(), [initAuthSession]);
+
+  if (!isAuthReady) {
+    return (
+      <ScreenContainer backgroundColor={palette.slate[50]}>
+        <View style={styles.splashContainer}>
+          <View style={styles.splashBadge}>
+            <Text style={styles.splashBadgeText}>T</Text>
+          </View>
+          <Text style={styles.splashTitle}>TravelSofaka</Text>
+          <ActivityIndicator size="small" color={palette.teal[700]} style={{ marginTop: 12 }} />
+          <Text style={styles.splashSubtitle}>Đang khôi phục phiên đăng nhập…</Text>
+        </View>
+      </ScreenContainer>
+    );
+  }
 
   // Determine whether to display the bottom tab bar
   const isTabBarVisible =
@@ -59,7 +87,10 @@ export const RootNavigator: React.FC = () => {
 
   return (
     <ScreenContainer isDark={isFullScreenCustom} backgroundColor={isFullScreenCustom ? palette.slate[950] : palette.slate[50]}>
-      <View style={styles.screenArea}>
+      <KeyboardAvoidingView
+        style={styles.screenArea}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
         {isFullScreenCustom ? (
           <View style={styles.fullScreenArea}>{renderScreen()}</View>
         ) : hasOwnScroll ? (
@@ -75,7 +106,7 @@ export const RootNavigator: React.FC = () => {
             {renderScreen()}
           </ScrollView>
         )}
-      </View>
+      </KeyboardAvoidingView>
 
       {/* Persistent Bottom Bar on main screens */}
       {isTabBarVisible && <BottomTabBar />}
@@ -84,6 +115,34 @@ export const RootNavigator: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
+  splashContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  splashBadge: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: palette.teal[700],
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  splashBadgeText: {
+    color: palette.common.white,
+    fontSize: 26,
+    fontWeight: '800',
+  },
+  splashTitle: {
+    fontSize: typography.fontSizes.xl,
+    fontWeight: typography.fontWeights.extrabold,
+    color: palette.slate[900],
+  },
+  splashSubtitle: {
+    fontSize: typography.fontSizes.xs,
+    color: palette.slate[500],
+  },
   screenArea: {
     flex: 1,
   },

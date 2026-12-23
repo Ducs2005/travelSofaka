@@ -9,9 +9,9 @@ import {
   ScrollView,
   KeyboardAvoidingView,
   Platform,
-  Image,
 } from 'react-native';
 import { palette, typography, radii, spacing, shadows } from '@/core/theme';
+import { AvatarCircle } from '@/presentation/components/common/AvatarCircle';
 import { formatRelativeTime } from '@/core/utils/relativeTime';
 import { PostComment, TravelPost } from '@/domain/entities/post';
 
@@ -63,7 +63,7 @@ export const CommentSheet: React.FC<CommentSheetProps> = ({
             ) : (
               comments.map((comment) => (
                 <View key={comment.id} style={styles.commentRow}>
-                  <Image source={{ uri: comment.authorAvatar }} style={styles.avatar} />
+                  <AvatarCircle uri={comment.authorAvatar} name={comment.authorName} size={30} />
                   <View style={styles.commentBody}>
                     <View style={styles.commentMeta}>
                       <Text style={styles.authorName}>{comment.authorName}</Text>
@@ -76,7 +76,7 @@ export const CommentSheet: React.FC<CommentSheetProps> = ({
             )}
           </ScrollView>
 
-          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
             <View style={styles.inputRow}>
               <TextInput
                 editable={!isSending}

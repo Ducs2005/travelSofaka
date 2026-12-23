@@ -1,10 +1,11 @@
 import { displayDate, displayTime } from '@/core/utils/display';
 import { TripPicker, SpendingBreakdown, money, categories } from './TripOverview';
+import { resolvePlace } from './explore/destinations';
 import { useAuthStore } from '../stores/authStore';
 import type { ExpenseItem } from '@/domain/entities/expense';
 import { useTripStore } from '../stores/tripStore';
 import { useAppNavigation } from '../navigation/NavigationContext';
-import React from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -12,9 +13,11 @@ import {
   Image,
   TouchableOpacity,
   ScrollView,
+  RefreshControl,
   Share, Alert,
 } from 'react-native';
 import { palette, typography, radii, spacing, shadows } from '@/core/theme';
+import { Badge, TripMembersModal } from '@/presentation/components/common';
 import {
   ReceiptIcon,
   HomeIcon,
@@ -39,13 +42,34 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
     totalBudget,
     totalSpent,
     budgetUsagePercentage,
+    budgetStatus,
     budgetStatusColor,
   } = useExpenseStore();
 
   const uid = useAuthStore(state => state.user?.uid);
-  const { activeTrip, deleteTrip, restore, isLoading: busy, error: tripError } = useTripStore();
+  const { activeTrip, memberLabels, deleteTrip, restore, updateActivity, isLoading: busy, error: tripError } = useTripStore();
   const { navigate } = useAppNavigation();
+  const [membersVisible, setMembersVisible] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const createTrip = () => navigate('TRIP_PLANNER', { newTrip: true });
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await restore();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+  const heroPlace = activeTrip?.destinations[0] ? resolvePlace({ title: activeTrip.destinations[0] }) : undefined;
+  const heroCoverUri = heroPlace?.image || 'https://images.unsplash.com/photo-1559592413-7cec4d0cae2b?w=800';
+  const budgetBadge =
+    totalBudget <= 0 && totalSpent === 0
+      ? { label: 'Chưa đặt hạn mức', variant: 'slate' as const }
+      : budgetStatus === 'EXCEEDED'
+      ? { label: `Vượt ngân sách (${budgetUsagePercentage}%)`, variant: 'coral' as const }
+      : budgetStatus === 'WARNING'
+      ? { label: `Cảnh báo (${budgetUsagePercentage}%)`, variant: 'amber' as const }
+      : { label: `An toàn (${budgetUsagePercentage}%)`, variant: 'teal' as const };
   const confirmDelete = (item?: ExpenseItem) => {
     if (!activeTrip) return;
     Alert.alert(item ? 'Xóa khoản chi?' : 'Xóa chuyến đi?', item
@@ -62,9 +86,18 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
     ]);
   };
   const handleShareTrip = () => {
-    if (activeTrip) void Share.share({
-      message: [activeTrip.title, displayDate(activeTrip.startDate) + ' – ' + displayDate(activeTrip.endDate),
-        ...activeTrip.activities.map(a => a.time + ' · ' + a.title)].join('\n'),
+    if (!activeTrip) return;
+    const memberNames = activeTrip.joinedMemberUids
+      .map(id => (id === uid ? 'Bạn' : memberLabels[id] || id))
+      .join(', ');
+    void Share.share({
+      message: [
+        activeTrip.title,
+        `${displayDate(activeTrip.startDate)} – ${displayDate(activeTrip.endDate)}`,
+        `Thành viên: ${memberNames}`,
+        `Đã chi: ${money(totalSpent)} / ${money(totalBudget)}`,
+        ...activeTrip.activities.map(a => `Ngày ${a.dayIndex} · ${displayTime(a.time)} · ${a.title}`),
+      ].join('\n'),
     }).catch(console.warn);
   };
 
@@ -86,7 +119,17 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
 
   return (
     <View style={styles.screenContainer}>
-      <ScrollView style={styles.scrollArea} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        style={styles.scrollArea}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void handleRefresh()}
+            tintColor={palette.teal[700]}
+          />
+        }
+      >
         {!activeTrip && (
           <View style={[styles.contentPadding, { marginTop: 20 }]}>
             <Text style={styles.dailyScheduleTitle}>{busy ? 'Đang tải…' : 'Chuyến đi của bạn'}</Text>
@@ -108,21 +151,28 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
         {/* HERO IMAGE HEADER (Supports Notch / Dynamic Island Safe Insets) */}
         <View style={[styles.heroContainer, { height: 192 }]}>
           <Image
-            source={{
-              uri: 'https://images.unsplash.com/photo-1559592413-7cec4d0cae2b?w=800',
-            }}
+            source={{ uri: heroCoverUri }}
             style={styles.heroImage}
           />
           <View style={styles.heroGradient}>
             {/* Top Action Pills padded safely below the camera / notch */}
             <View style={[styles.heroTopActions, { paddingTop: 12 }]}>
-              <TouchableOpacity
-                style={styles.blurPillBtn}
-                onPress={onEditPlan}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.blurPillText}>Sửa lịch</Text>
-              </TouchableOpacity>
+              <View style={styles.heroLeftActions}>
+                <TouchableOpacity
+                  style={styles.blurPillBtn}
+                  onPress={onEditPlan}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.blurPillText}>Sửa lịch</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.blurPillBtn}
+                  onPress={() => setMembersVisible(true)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.blurPillText}>Thành viên ({activeTrip.joinedMemberUids.length})</Text>
+                </TouchableOpacity>
+              </View>
 
               <TouchableOpacity
                 style={styles.tealPillBtn}
@@ -164,6 +214,7 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
                 <Text style={styles.budgetText}>
                   {totalSpent > totalBudget ? 'Vượt ' + money(totalSpent - totalBudget) : 'Còn ' + money(remainingBudget)}
                 </Text>
+                <Badge label={budgetBadge.label} variant={budgetBadge.variant} style={{ marginTop: 6 }} />
               </View>
 
               <TouchableOpacity
@@ -230,10 +281,20 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
 
             {activeTrip.activities.length === 0 && <Text style={styles.activityDesc}>Chưa có hoạt động. Chọn Sửa lịch để thêm.</Text>}
             {activeTrip.activities.map(a => (
-              <View key={a.id} style={styles.scheduleSection}>
-                <Text style={styles.dayHeaderTeal}>Ngày {a.dayIndex} · {displayTime(a.time)}</Text>
-                <Text style={styles.activityDesc}>{a.title}</Text>
-              </View>
+              <TouchableOpacity
+                key={a.id}
+                disabled={busy}
+                onPress={() => void updateActivity({ ...a, isCompleted: !a.isCompleted }).catch(() => undefined)}
+                style={styles.scheduleSection}
+              >
+                <Text style={styles.dayHeaderTeal}>
+                  {a.isCompleted ? '✓ ' : '○ '}Ngày {a.dayIndex} · {displayTime(a.time)}
+                  {typeof a.estimatedCost === 'number' && a.estimatedCost > 0 ? ` · ${money(a.estimatedCost)}` : ''}
+                </Text>
+                <Text style={[styles.activityDesc, a.isCompleted && styles.activityCompleted]}>
+                  {a.title}
+                </Text>
+              </TouchableOpacity>
             ))}
           </View>
           {uid === activeTrip.creatorUid && (
@@ -246,6 +307,7 @@ export const TripDetailsExpenseScreen: React.FC<TripDetailsExpenseScreenProps> =
       </ScrollView>
 
       {/* BOTTOM NAV BAR WITH ACTIVE TRIPS */}
+      <TripMembersModal visible={membersVisible} onClose={() => setMembersVisible(false)} />
     </View>
   );
 };
@@ -284,6 +346,13 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingTop: 4,
+    gap: 8,
+  },
+  heroLeftActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexWrap: 'wrap',
   },
   blurPillBtn: {
     backgroundColor: 'rgba(255, 255, 255, 0.22)',
@@ -440,5 +509,9 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: palette.slate[700],
     fontWeight: '500',
+  },
+  activityCompleted: {
+    textDecorationLine: 'line-through',
+    color: palette.slate[400],
   },
 });

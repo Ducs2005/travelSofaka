@@ -18,7 +18,9 @@ import {
   HeartIcon,
   CommentIcon,
 } from '@/presentation/components/common/MonochromeIcons';
+import { AvatarCircle } from '@/presentation/components/common/AvatarCircle';
 import { CommentSheet } from '@/presentation/components/social/CommentSheet';
+import { useAuthStore } from '@/presentation/stores/authStore';
 import { useSocialStore } from '@/presentation/stores/socialStore';
 import { useTripStore } from '@/presentation/stores/tripStore';
 import { useAppNavigation } from '@/presentation/navigation/NavigationContext';
@@ -37,6 +39,7 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
 }) => {
 
   const { navigate } = useAppNavigation();
+  const currentUid = useAuthStore((state) => state.user?.uid);
   const { activeTrip } = useTripStore();
   const {
     posts,
@@ -50,12 +53,31 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
     isRefreshing,
     error,
     loadFeed,
+    deletePost,
     toggleLike,
     loadComments,
     addComment,
     syncPending,
     clearError,
   } = useSocialStore();
+
+  const confirmDeletePost = useCallback(
+    (post: TravelPost) => {
+      Alert.alert('Xóa bài viết?', 'Bạn có chắc muốn xóa bài viết này không?', [
+        { text: 'Hủy', style: 'cancel' },
+        {
+          text: 'Xóa',
+          style: 'destructive',
+          onPress: () => {
+            void deletePost(post.id).catch(() =>
+              Alert.alert('Không thể xóa', 'Vui lòng thử lại sau.')
+            );
+          },
+        },
+      ]);
+    },
+    [deletePost]
+  );
 
   const [commentTarget, setCommentTarget] = useState<TravelPost | null>(null);
 
@@ -198,7 +220,7 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
                 <View key={post.id} style={styles.postCard}>
                   {/* Author row */}
                   <View style={styles.authorRow}>
-                    <Image source={{ uri: post.authorAvatar }} style={styles.authorAvatar} />
+                    <AvatarCircle uri={post.authorAvatar} name={post.authorName} size={38} />
                     <View style={{ flex: 1 }}>
                       <Text style={styles.authorName}>{post.authorName}</Text>
                       <View style={styles.locationRow}>
@@ -208,11 +230,18 @@ export const HomeFeedScreen: React.FC<HomeFeedScreenProps> = ({
                         </Text>
                       </View>
                     </View>
-                    {post.isSynced === false ? (
-                      <Text style={styles.pendingTag}>Chờ đồng bộ</Text>
-                    ) : (
-                      <Text style={styles.timeAgoText}>{post.timeAgo}</Text>
-                    )}
+                    <View style={styles.authorRight}>
+                      {post.isSynced === false ? (
+                        <Text style={styles.pendingTag}>Chờ đồng bộ</Text>
+                      ) : (
+                        <Text style={styles.timeAgoText}>{post.timeAgo}</Text>
+                      )}
+                      {currentUid === post.authorUid && (
+                        <TouchableOpacity onPress={() => confirmDeletePost(post)} hitSlop={8}>
+                          <Text style={styles.deletePostText}>Xóa</Text>
+                        </TouchableOpacity>
+                      )}
+                    </View>
                   </View>
 
                   {/* Post image */}
@@ -481,6 +510,15 @@ const styles = StyleSheet.create({
   timeAgoText: {
     fontSize: 12,
     color: palette.slate[500],
+  },
+  authorRight: {
+    alignItems: 'flex-end',
+    gap: 4,
+  },
+  deletePostText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#B91C1C',
   },
   pendingTag: {
     fontSize: 12,
