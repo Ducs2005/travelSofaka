@@ -101,3 +101,20 @@ test('Lưu giữ nguyên thống kê và bỏ qua kết quả về muộn sau đ
   assert.deepEqual(useAuthStore.getState().user, other);
   logout();
 });
+
+test('Trạng thái khởi tạo phiên (isAuthReady) hoạt động nhất quán khi đăng nhập và đăng xuất', () => {
+  const store = useAuthStore.getState();
+  store.setAuthReady(false);
+  assert.equal(useAuthStore.getState().isAuthReady, false);
+
+  store.setUser({
+    uid: 'S1', email, displayName: 'Session User', tripsCount: 0, friendsCount: 0, savedCount: 0, createdAt: 1,
+  });
+  assert.equal(useAuthStore.getState().isAuthReady, true);
+  assert.equal(useAuthStore.getState().isAuthenticated, true);
+
+  store.logout();
+  assert.equal(useAuthStore.getState().isAuthReady, true);
+  assert.equal(useAuthStore.getState().isAuthenticated, false);
+  assert.equal(useAuthStore.getState().user, null);
+});

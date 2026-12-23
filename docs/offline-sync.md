@@ -108,11 +108,12 @@ lỗi quyền (`permission-denied`) hay tài liệu không tồn tại thì th�
 
 ### Kiểm thử tự động
 ```bash
-npm run typecheck   # TypeScript strict — 0 lỗi
-npm run test:offline  # 21 assertion cho drain queue + merge feed + nhãn thời gian
-npm run test:integrity  # SQLite trên đĩa, đổi phiên, ảnh và phục hồi sau lỗi, dùng dịch vụ giả
-npm run test:cloudinary # upload ảnh thật lên Cloudinary, in ra secure_url
-npm run test:social-e2e # 7 bước end-to-end: Auth → Cloudinary → Firestore → Like → Comment → Rules
+npm run test:all         # Chạy đủ typecheck + toàn bộ 8 bộ kiểm thử an toàn (CI)
+npm run typecheck        # TypeScript strict — 0 lỗi
+npm run test:offline     # 33 assertions cho drain queue + merge feed + phục hồi sau 5 lần lỗi
+npm run test:integrity   # SQLite trên đĩa, đổi phiên, bảo vệ ảnh, xóa bài viết, dùng dịch vụ giả
+npm run test:cloudinary  # upload ảnh thật lên Cloudinary, in ra secure_url
+npm run test:social-e2e  # 8 bước end-to-end trên Firebase thật: Auth → Cloudinary → Firestore → Atomic Like/Comment → Rules
 ```
 
 ---
@@ -137,10 +138,10 @@ npm run test:social-e2e # 7 bước end-to-end: Auth → Cloudinary → Firestor
 
 2. **Firestore rules:** `firebase deploy --only firestore:rules` (file nguồn: `src/core/firebase/firestore.rules`).
 
-3. **Cloudinary**. Trong Settings → Upload, tạo hai preset **Unsigned** và đặt thư mục ở preset.
+3. **Cloudinary**. Trong Settings → Upload, tạo preset **Unsigned** và đặt thư mục ở preset.
    Điền cloud name vào `EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME`.
-   - Ảnh bài viết (`travel_sofaka/posts`): `EXPO_PUBLIC_CLOUDINARY_UPLOAD_PRESET`.
-   - Ảnh đại diện (`travel_sofaka/avatars`): `EXPO_PUBLIC_CLOUDINARY_AVATAR_UPLOAD_PRESET`.
+   - Ảnh bài viết (`travel_sofaka/posts`): `EXPO_PUBLIC_CLOUDINARY_UPLOAD_PRESET` (bắt buộc).
+   - Ảnh đại diện (`travel_sofaka/avatars`): `EXPO_PUBLIC_CLOUDINARY_AVATAR_UPLOAD_PRESET` (tùy chọn — nếu để trống, app tự fallback sang `EXPO_PUBLIC_CLOUDINARY_UPLOAD_PRESET`).
    Sau khi đổi preset trong `.env`, khởi động lại Metro rồi tải lại app trước khi thử gửi lại bài trong hàng đợi.
 
 4. **Kiểm tra nhanh bằng Node** (không cần mở app):

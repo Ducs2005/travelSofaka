@@ -486,4 +486,32 @@ test('Trip and receipt lifecycle on disk', async t => {
     const cappedSum = capped.reduce((s, a) => s + (a.estimatedCost ?? 0), 0);
     assert.ok(cappedSum <= 1500000 && cappedSum > 0);
   });
+  await t.test('multi-device expense deletion updates local cache while network error preserves cache', async () => {
+    await login('erin');
+    const tripId = 'sync_trip_exp';
+    remoteTrips = [{
+      ...draft, id: tripId, creatorUid: 'erin', joinedMemberUids: ['erin'],
+      memberAliases: { erin: 'Erin' }, createdAt: 2000, spentTotal: 0, activities: [], isSynced: true,
+    }];
+    const cloudExp: ExpenseItem = {
+      ...bill, id: 'exp_remote_1', tripId, amount: 120000, splitMemberUids: ['erin'], createdAt: 100, isSynced: true,
+    };
+    fetchExpenses = async (id) => (id === tripId ? [cloudExp] : []);
+    await trips().restore();
+    await settle();
+    assert.equal(expenses().totalSpent, 120000);
+
+    // Network error must NOT wipe cached expenses
+    fetchExpenses = async () => { throw Error('offline'); };
+    await trips().selectTrip(tripId);
+    await settle();
+    assert.equal(expenses().totalSpent, 120000);
+
+    // Server returns empty list (expense deleted from another device) -> local synced expense removed
+    fetchExpenses = async () => [];
+    await trips().restore();
+    await settle();
+    assert.equal(expenses().expenses.length, 0);
+    assert.equal(expenses().totalSpent, 0);
+  });
 });

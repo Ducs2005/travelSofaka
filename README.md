@@ -1,11 +1,27 @@
 # BẢNG PHÂN CHIA NHIỆM VỤ DỰ ÁN TRAVELSOFAKA (TRIPMATE)
 **Cross-Platform Mobile App Development - Capstone Project**
 
-## Chạy đăng nhập Google
+## Hướng dẫn cài đặt, chạy thử & kiểm thử
+
+### 1. Chạy từ bản clone mới
+```bash
+npm ci
+cp .env.example .env   # điền cấu hình Firebase, Cloudinary, Gemini (tùy chọn)
+npm run test:all       # kiểm tra TypeScript + toàn bộ 8 bộ kiểm thử tự động
+npx expo start --clear # mở Metro Bundler (nhấn a cho Android, w cho Web)
+```
+
+### 2. Sự khác biệt giữa Expo Go và EAS APK / Development Build
+- **Expo Go (SDK 58):** Chạy nhanh toàn bộ tính năng chính (Email Auth, Bảng tin, Cloudinary, Khám phá, Chuyến đi, Chi phí, Chia tiền, Gemini AI, SQLite Offline-First). **Giới hạn:** không có module native cho Google Sign-In (`RNGoogleSignin`) và Google ML Kit On-device OCR.
+- **EAS Build / APK (`eas.json`):** Dùng để test & demo trọn vẹn Google Sign-In và ML Kit On-device OCR trên máy Android thật hoặc giả lập:
+  - Development Client: `npx eas build -p android --profile development`
+  - Release/Demo APK: `npx eas build -p android --profile preview`
+
+### 3. Chạy đăng nhập Google
 
 Bật **Google** trong **Firebase Authentication → Sign-in method**. Dùng các OAuth Client ID của cùng dự án Firebase và điền vào `.env` theo [mẫu cấu hình](.env.example).
 
-- **Android** cần `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` (OAuth Client ID loại **Web application**). Đăng ký package `com.travelsofaka.app` và thêm SHA-1 của khóa ký bản build trong **Firebase → Project settings → Your apps**. Chạy `npx expo run:android` để tạo và mở bản build có Google Sign-In.
+- **Android** cần `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` (OAuth Client ID loại **Web application**). Đăng ký package `com.travelsofaka.app` và thêm SHA-1 của khóa ký bản build trong **Firebase → Project settings → Your apps**. Chạy `npx expo run:android` hoặc build bằng EAS (`eas.json`).
 - **iOS** cần thêm `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID` (OAuth Client ID loại **iOS** của bundle `com.travelsofaka.app`). Expo đăng ký URL scheme khi build. Chạy `npx expo run:ios` trên macOS hoặc tạo bản build bằng EAS.
 - **Web** dùng cấu hình Firebase Web có sẵn. Thêm tên miền chạy app (kể cả `localhost` khi chạy cục bộ) vào **Firebase Authentication → Settings → Authorized domains**, rồi chạy `npm run web`.
 
