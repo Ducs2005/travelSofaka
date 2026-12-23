@@ -3,8 +3,41 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { RequestPasswordResetUseCase } from '../src/domain/usecases/auth/AuthUseCases';
 import { useAuthStore } from '../src/presentation/stores/authStore';
+import { saveProfile } from '../src/presentation/screens/profile/saveProfile';
 
 const email = 'viet@example.com';
+
+test('Ảnh đại diện chỉ lưu URL đã tải lên, sửa chữ giữ nguyên ảnh và thống kê', async () => {
+  const account = { uid: 'P', email, displayName: 'P', tripsCount: 2, friendsCount: 3, savedCount: 4, createdAt: 1 };
+  useAuthStore.getState().setUser(account);
+  const url = 'https://example.com/avatar.jpg';
+  await saveProfile('P', { displayName: ' Việt ', photoUri: 'file:///private.jpg' }, async () => url, async changes => {
+    assert.equal(changes.avatarUrl, url);
+    assert.ok(!JSON.stringify(changes).includes('file:'));
+  });
+  await saveProfile('P', { displayName: 'Minh', location: ' Hà Nội ' },
+    async () => assert.fail('Không cần tải lại ảnh'), async () => {});
+  assert.deepEqual(useAuthStore.getState().user, {
+    ...account, displayName: 'Minh', location: 'Hà Nội', bio: '', avatarUrl: url,
+  });
+});
+
+test('Không cập nhật hồ sơ khi tải ảnh lỗi, hủy phiên hoặc tên trống', async () => {
+  const account = { uid: 'P', email, displayName: 'P', tripsCount: 0, friendsCount: 0, savedCount: 0, createdAt: 1 };
+  useAuthStore.getState().setUser(account);
+  const draft = { displayName: 'New', photoUri: 'file:///avatar.jpg' };
+  let writes = 0;
+  const persist = async () => { writes++; };
+  await assert.rejects(saveProfile('P', draft, async () => { throw Error('offline'); }, persist), /offline/);
+  await assert.rejects(saveProfile('P', { displayName: '  ' }, async () => '', persist));
+  assert.equal(useAuthStore.getState().user?.displayName, 'P');
+  await assert.rejects(saveProfile('P', draft, async () => {
+    useAuthStore.getState().setUser({ ...account, uid: 'Q' });
+    return 'https://example.com/avatar.jpg';
+  }, persist), /Tài khoản/);
+  assert.equal(writes, 0);
+  assert.equal(useAuthStore.getState().user?.uid, 'Q');
+});
 
 test('Email sai định dạng không gọi Firebase', async () => {
   let calls = 0;

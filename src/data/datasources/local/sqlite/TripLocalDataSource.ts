@@ -3,14 +3,25 @@ import { TripPlan } from '@/domain/entities/trip';
 import { Activity } from '@/domain/entities/activity';
 
 export class TripLocalDataSource {
-  async getActiveTrip(): Promise<TripPlan | null> {
+  async getTrips(uid: string): Promise<TripPlan[]> {
     const db = await getDatabase();
-    const tripRow = await db.getFirstAsync<any>(
-      'SELECT * FROM trips WHERE is_active = 1 ORDER BY created_at DESC LIMIT 1'
+    const rows = await db.getAllAsync<any>(
+      `SELECT t.*, s.trip_id = t.id AS selected FROM trips t
+       LEFT JOIN trip_selection s ON s.uid = ?
+       WHERE t.creator_uid = ? OR EXISTS
+         (SELECT 1 FROM json_each(t.joined_member_uids) WHERE value = ?)
+       ORDER BY selected DESC, created_at DESC`, [uid, uid, uid]
     );
+    return Promise.all(rows.map(row => this.readTrip(row)));
+  }
 
-    if (!tripRow) return null;
+  async select(uid: string, id: string, db?: Awaited<ReturnType<typeof getDatabase>>) {
+    const connection = db ?? await getDatabase();
+    await connection.runAsync('INSERT OR REPLACE INTO trip_selection(uid, trip_id) VALUES (?, ?)', [uid, id]);
+  }
 
+  private async readTrip(tripRow: any): Promise<TripPlan> {
+    const db = await getDatabase();
     const activityRows = await db.getAllAsync<any>(
       'SELECT * FROM activities WHERE trip_id = ? ORDER BY day_index ASC, time ASC',
       [tripRow.id]
@@ -26,7 +37,7 @@ export class TripLocalDataSource {
       budgetTotal: tripRow.budget_total,
       spentTotal: tripRow.spent_total,
       joinedMemberUids: JSON.parse(tripRow.joined_member_uids),
-      isActive: Boolean(tripRow.is_active),
+      isActive: Boolean(tripRow.selected),
       isSynced: Boolean(tripRow.is_synced),
       createdAt: tripRow.created_at,
       activities: activityRows.map((a) => ({
@@ -42,12 +53,14 @@ export class TripLocalDataSource {
     };
   }
 
-  async saveTrip(trip: TripPlan): Promise<void> {
-    const db = await getDatabase();
+  async saveTrip(trip: TripPlan, db: Awaited<ReturnType<typeof getDatabase>>): Promise<void> {
     await db.runAsync(
-      `INSERT OR REPLACE INTO trips 
+      `INSERT INTO trips
       (id, creator_uid, title, destinations, start_date, end_date, budget_total, spent_total, joined_member_uids, is_active, is_synced, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET title=excluded.title, destinations=excluded.destinations,
+      start_date=excluded.start_date, end_date=excluded.end_date, budget_total=excluded.budget_total,
+      joined_member_uids=excluded.joined_member_uids, is_synced=excluded.is_synced`,
       [
         trip.id,
         trip.creatorUid,
@@ -73,7 +86,7 @@ export class TripLocalDataSource {
           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             act.id,
-            act.tripId,
+            trip.id,
             act.dayIndex,
             act.time,
             act.title,

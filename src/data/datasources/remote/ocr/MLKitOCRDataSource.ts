@@ -176,7 +176,7 @@ TỔNG THANH TOÁN: 104,000 VND`,
 
     // Tier 4: Fallback for real photos when completely offline or unreadable
     // Return a clean blank receipt draft so the user can easily fill in manually
-    const fallbackText = recognizedText || `HÓA ĐƠN BÁN LẺ\nNgày: ${new Date().toLocaleDateString('vi-VN')}\nTổng thanh toán: 0 VND`;
+    const fallbackText = recognizedText || '';
 
     return {
       text: fallbackText,

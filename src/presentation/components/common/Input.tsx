@@ -36,7 +36,8 @@ export const Input: React.FC<InputProps> = ({
         ]}
       >
         <TextInput
-          placeholderTextColor={palette.slate[400]}
+          accessibilityLabel={label}
+          placeholderTextColor={palette.slate[500]}
           style={[styles.input, inputStyle]}
           {...props}
         />

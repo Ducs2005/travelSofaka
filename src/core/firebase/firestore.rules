@@ -57,18 +57,50 @@ service cloud.firestore {
       allow read: if isAuthenticated();
       // Users can only create posts under their own authorUid
       allow create: if isAuthenticated() && request.resource.data.authorUid == request.auth.uid;
-      // Only the author can update or delete their post
-      // Ngoại lệ: người dùng đã đăng nhập được thả tim / tăng số bình luận (chỉ 2 trường này)
-      allow update: if isAuthenticated() && (
-        resource.data.authorUid == request.auth.uid ||
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likesCount', 'commentsCount'])
-      );
-      allow delete: if isAuthenticated() && resource.data.authorUid == request.auth.uid;
+      function countChanged(field, delta) {
+        let value = request.resource.data[field];
+        return value is int && value >= 0 && value == resource.data.get(field, 0) + delta;
+      }
 
-      // Subcollection: Comments
+      function validLike() {
+        let path = /databases/$(database)/documents/posts/$(postId)/likes/$(request.auth.uid);
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likesCount'])
+          && ((countChanged('likesCount', 1) && !exists(path) && existsAfter(path))
+            || (countChanged('likesCount', -1) && exists(path) && !existsAfter(path)));
+      }
+
+      function validComment() {
+        let id = request.resource.data.lastCommentId;
+        let path = /databases/$(database)/documents/posts/$(postId)/comments/$(id);
+        return id is string && id.matches('[a-zA-Z0-9]{20}')
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['commentsCount', 'lastCommentId'])
+          && countChanged('commentsCount', 1) && !exists(path)
+          && getAfter(path).data.authorUid == request.auth.uid;
+      }
+
+      allow delete: if isAuthenticated() && resource.data.authorUid == request.auth.uid;
+      allow update: if isAuthenticated() && (
+        (resource.data.authorUid == request.auth.uid &&
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['authorUid', 'likesCount', 'commentsCount', 'lastCommentId']))
+        || validLike() || validComment()
+      );
+
+      match /likes/{uid} {
+        function paired(delta) {
+          let post = /databases/$(database)/documents/posts/$(postId);
+          return isAuthenticated() && request.auth.uid == uid &&
+            getAfter(post).data.likesCount == get(post).data.get('likesCount', 0) + delta;
+        }
+        allow get: if isAuthenticated() && request.auth.uid == uid;
+        allow create: if paired(1) && request.resource.data.keys().hasOnly(['createdAt']);
+        allow delete: if paired(-1);
+      }
+
       match /comments/{commentId} {
         allow read: if isAuthenticated();
-        allow create: if isAuthenticated();
+        allow create: if isAuthenticated() && request.resource.data.authorUid == request.auth.uid
+          && request.resource.data.body is string && request.resource.data.body.size() > 0
+          && getAfter(/databases/$(database)/documents/posts/$(postId)).data.lastCommentId == commentId;
         allow delete: if isAuthenticated() && resource.data.authorUid == request.auth.uid;
       }
     }

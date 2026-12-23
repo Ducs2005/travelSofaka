@@ -24,8 +24,7 @@ export class ExpenseLocalDataSource {
     }));
   }
 
-  async saveExpense(expense: ExpenseItem): Promise<void> {
-    const db = await getDatabase();
+  async saveExpense(expense: ExpenseItem, db: Awaited<ReturnType<typeof getDatabase>>): Promise<void> {
     await db.runAsync(
       `INSERT OR REPLACE INTO expenses 
       (id, trip_id, merchant_name, date, amount, category, is_from_ocr, receipt_image_url, split_member_uids, is_synced, created_at)
@@ -47,8 +46,8 @@ export class ExpenseLocalDataSource {
 
     // Also update spent_total in trips table
     await db.runAsync(
-      'UPDATE trips SET spent_total = spent_total + ? WHERE id = ?',
-      [expense.amount, expense.tripId]
+      'UPDATE trips SET spent_total = (SELECT COALESCE(SUM(amount), 0) FROM expenses WHERE trip_id = ?) WHERE id = ?',
+      [expense.tripId, expense.tripId]
     );
   }
 }

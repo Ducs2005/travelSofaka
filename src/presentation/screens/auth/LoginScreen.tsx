@@ -1,3 +1,4 @@
+import { displayError } from '@/core/utils/display';
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, Image, ActivityIndicator } from 'react-native';
 import { palette, typography, radii, spacing } from '@/core/theme';
@@ -55,8 +56,7 @@ export const LoginScreen: React.FC = () => {
       setUser(user);
       navigate('HOME');
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Đăng nhập thất bại';
-      setError(msg.includes('invalid-credential') ? 'Email hoặc mật khẩu không đúng' : msg);
+      setError(displayError(e, 'Đăng nhập thất bại'));
     } finally {
       setLoading(false);
     }
@@ -78,8 +78,7 @@ export const LoginScreen: React.FC = () => {
       setUser(user);
       navigate('HOME');
     } catch (e: unknown) {
-      const msg = e instanceof Error ? e.message : 'Đăng ký thất bại';
-      setError(msg.includes('email-already-in-use') ? 'Email đã được sử dụng' : msg);
+      setError(displayError(e, 'Đăng ký thất bại'));
     } finally {
       setLoading(false);
     }
@@ -94,9 +93,9 @@ export const LoginScreen: React.FC = () => {
           style={styles.heroImage}
         />
         <View style={styles.heroOverlay}>
-          <Badge label="STUDENT TRAVEL SQUAD" variant="coral" style={{ marginBottom: 6 }} />
-          <Text style={styles.heroTitle}>TripMate</Text>
-          <Text style={styles.heroSubtitle}>Plan together, split bills easily, travel further.</Text>
+          <Badge label="DU LỊCH SINH VIÊN" variant="coral" style={{ marginBottom: 6 }} />
+          <Text style={styles.heroTitle}>TravelSofaka</Text>
+          <Text style={styles.heroSubtitle}>Cùng lên lịch, chia tiền và khám phá điểm đến mới.</Text>
         </View>
       </View>
 
@@ -128,7 +127,7 @@ export const LoginScreen: React.FC = () => {
             setResetSent(false);
             setError(null);
           }}
-          placeholder="name@student.edu.vn"
+          placeholder="ban@sinhvien.edu.vn"
           keyboardType="email-address"
           autoCapitalize="none"
         />
@@ -148,7 +147,7 @@ export const LoginScreen: React.FC = () => {
 
         {isLoading ? (
           <ActivityIndicator
-            color={palette.teal[600]}
+            color={palette.teal[700]}
             size="large"
             style={{ marginTop: spacing.md }}
           />
@@ -224,7 +223,7 @@ const styles = StyleSheet.create({
     backgroundColor: palette.common.white,
   },
   errorText: {
-    color: palette.coral[500],
+    color: palette.coral[800],
     fontSize: typography.fontSizes.xs,
     marginTop: spacing.sm,
     textAlign: 'center',
@@ -234,7 +233,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.md,
   },
   resetLink: {
-    color: palette.teal[600],
+    color: palette.teal[700],
     textAlign: 'center',
     paddingVertical: spacing.md,
     fontWeight: typography.fontWeights.bold,
@@ -246,7 +245,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.xl,
   },
   footerLink: {
-    color: palette.coral[500],
+    color: palette.coral[800],
     fontWeight: typography.fontWeights.bold,
   },
 });

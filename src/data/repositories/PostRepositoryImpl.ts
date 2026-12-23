@@ -9,9 +9,8 @@ import { formatRelativeTime } from '@/core/utils/relativeTime';
 import { PostLocalDataSource } from '../datasources/local/sqlite/PostLocalDataSource';
 import { SyncQueueLocalDataSource } from '../datasources/local/sqlite/SyncQueueLocalDataSource';
 import { PostRemoteDataSource } from '../datasources/remote/firestore/PostRemoteDataSource';
-import { isConnectivityError } from '../datasources/remote/firestore/firestoreError';
-import { createPostImageStorage } from '../datasources/remote/storage/PostImageStorage';
-import type { PostImageStorage } from '../datasources/remote/storage/PostImageStorage';
+import { writeTransaction } from '../datasources/local/sqlite/database';
+import { discardCopy, preserveImage } from '../datasources/local/postImages';
 import { mergeFeedPosts } from './feedMerge';
 
 function randomSuffix(): string {
@@ -28,85 +27,58 @@ export class PostRepositoryImpl implements IPostRepository {
   constructor(
     private readonly localDataSource: PostLocalDataSource = new PostLocalDataSource(),
     private readonly syncQueue: SyncQueueLocalDataSource = new SyncQueueLocalDataSource(),
-    private readonly remote: PostRemoteDataSource = new PostRemoteDataSource(),
-    private readonly storage: PostImageStorage = createPostImageStorage()
+    private readonly remote: PostRemoteDataSource = new PostRemoteDataSource()
   ) {}
 
   async getFeedPosts(): Promise<TravelPost[]> {
-    const cached = await this.localDataSource.getCachedPosts();
-
+    const uid = this.syncQueue.currentUid();
+    if (!uid) return [];
+    let posts = await this.localDataSource.getCachedPosts(uid);
     try {
       const remotePosts = await this.remote.getFeedPosts();
+      if (this.syncQueue.currentUid() !== uid) return [];
       if (remotePosts.length > 0) {
         await this.localDataSource.savePosts(remotePosts);
+        posts = mergeFeedPosts(posts, remotePosts);
       }
-
-      // Bài tạo lúc ngoại tuyến chưa đẩy được lên cloud vẫn phải hiện trong bảng tin
-      const merged = mergeFeedPosts(cached, remotePosts);
-      if (merged.length > 0) return merged;
-
-      // Firestore trống nhưng máy còn dữ liệu cũ: hiển thị cache thay vì màn hình trống
-      if (cached.length > 0) return cached;
-      return this.seedDemoPosts();
-    } catch (_error) {
-      // Ngoại tuyến: dùng cache SQLite
-      if (cached.length > 0) return cached;
-      return this.seedDemoPosts();
+    } catch {
+      // Keep the account-filtered cache when the server is unavailable.
     }
+    if (this.syncQueue.currentUid() !== uid) return [];
+    if (!posts.length) posts = await this.seedDemoPosts();
+    return this.localDataSource.withPendingLikes(posts, uid);
   }
 
   async createPost(input: CreatePostInput): Promise<TravelPost> {
     const createdAt = Date.now();
-    let imageUrl = input.imageUrl ?? '';
-    let localImageUri: string | undefined;
-
-    if (input.localImageUri) {
-      try {
-        // SOC-03: nén ảnh trên client rồi mới upload lên Firebase Storage
-        imageUrl = await this.storage.uploadPostImage(input.localImageUri, input.authorUid);
-      } catch (_error) {
-        // Ngoại tuyến hoặc upload lỗi: giữ ảnh cục bộ, Sync Engine sẽ upload lại sau
-        localImageUri = input.localImageUri;
-        imageUrl = input.localImageUri;
-      }
-    }
-
+    if (!input.authorUid || this.syncQueue.currentUid() !== input.authorUid) throw Error('Hãy đăng nhập lại.');
+    const id = `post_${createdAt}_${randomSuffix()}`;
+    const localImageUri = input.localImageUri ? await preserveImage(id, input.localImageUri) : undefined;
     const post: TravelPost = {
-      id: `post_${createdAt}_${randomSuffix()}`,
+      id,
       authorUid: input.authorUid,
       authorName: input.authorName,
       authorAvatar: input.authorAvatar,
       destinationTag: input.destinationTag,
       caption: input.caption,
-      imageUrl,
+      imageUrl: localImageUri ?? input.imageUrl ?? '',
       likesCount: 0,
       commentsCount: 0,
-      timeAgo: 'Just now',
+      timeAgo: 'Vừa xong',
       createdAt,
       isSynced: false,
     };
 
-    if (!localImageUri) {
-      try {
-        const remotePost = await this.remote.createPost({
-          authorUid: post.authorUid,
-          authorName: post.authorName,
-          authorAvatar: post.authorAvatar,
-          destinationTag: post.destinationTag,
-          caption: post.caption,
-          imageUrl: post.imageUrl,
-        });
-        // Giữ nguyên id Firestore để các lượt like/comment sau trỏ đúng tài liệu
-        const syncedPost: TravelPost = { ...remotePost, isSynced: true };
-        await this.localDataSource.savePost(syncedPost);
-        return syncedPost;
-      } catch (_error) {
-        // Firestore không truy cập được -> xếp hàng đồng bộ
-      }
+    // Use the same ID online and offline, even if the app closes mid-upload.
+    try {
+      await writeTransaction(async tx => {
+        await this.localDataSource.savePost(post, tx);
+        await this.syncQueue.enqueue('posts', 'INSERT', { ...post, localImageUri, preserved: true }, tx, input.authorUid);
+      });
+    } catch (error) {
+      await discardCopy(id, localImageUri);
+      throw error;
     }
-
-    await this.localDataSource.savePost(post);
-    await this.syncQueue.enqueue('posts', 'INSERT', { ...post, localImageUri });
     return post;
   }
 
@@ -123,6 +95,7 @@ export class PostRepositoryImpl implements IPostRepository {
   }
 
   async addComment(postId: string, comment: CommentInput): Promise<PostComment> {
+    if (!comment.authorUid || this.syncQueue.currentUid() !== comment.authorUid) throw Error('Hãy đăng nhập lại.');
     return this.remote.addComment(postId, comment);
   }
 
@@ -130,32 +103,25 @@ export class PostRepositoryImpl implements IPostRepository {
     return this.syncQueue.countPending();
   }
 
-  /** Tăng/giảm lượt thích: ưu tiên Firestore, ngoại tuyến thì cập nhật cache và xếp hàng đồng bộ */
+  likedIds() {
+    const uid = this.syncQueue.currentUid();
+    return uid ? this.localDataSource.likedIds(uid) : Promise.resolve([]);
+  }
+
+  // Store the actor separately from the public post. Never replay a like as a full post.
   private async changeLikes(postId: string, delta: 1 | -1): Promise<void> {
-    try {
-      if (delta > 0) {
-        await this.remote.likePost(postId);
-      } else {
-        await this.remote.unlikePost(postId);
+    const uid = this.syncQueue.currentUid();
+    if (!uid) throw Error('Hãy đăng nhập lại.');
+    await writeTransaction(async tx => {
+      const post = await tx.getFirstAsync('SELECT id FROM posts_cache WHERE id=? AND is_synced=1', [postId]);
+      if (!post) throw Error('Bài viết chưa đồng bộ.');
+      const changed = await tx.runAsync(delta === 1
+        ? 'INSERT OR IGNORE INTO post_likes(uid, post_id) VALUES (?, ?)'
+        : 'DELETE FROM post_likes WHERE uid=? AND post_id=?', [uid, postId]);
+      if (changed.changes) {
+        await this.syncQueue.enqueue('posts', 'UPDATE', { id: postId, delta }, tx, uid);
       }
-      return;
-    } catch (error) {
-      const cached = await this.localDataSource.getCachedPosts();
-      const cachedPost = cached.find((post) => post.id === postId);
-      if (!cachedPost) return;
-
-      const updated: TravelPost = {
-        ...cachedPost,
-        likesCount: Math.max(0, cachedPost.likesCount + delta),
-        isSynced: false,
-      };
-      await this.localDataSource.savePost(updated);
-
-      // Chỉ xếp hàng đồng bộ khi lỗi do mất mạng; lỗi quyền/tài liệu không tồn tại thì thử lại cũng vô ích
-      if (isConnectivityError(error)) {
-        await this.syncQueue.enqueue('posts', 'UPDATE', updated);
-      }
-    }
+    });
   }
 
   /** Dữ liệu mẫu cho lần chạy đầu tiên (khi cả Firestore và SQLite đều trống) */
@@ -169,7 +135,7 @@ export class PostRepositoryImpl implements IPostRepository {
         authorAvatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=120',
         destinationTag: '📍 Hoi An Ancient Town',
         imageUrl: 'https://images.unsplash.com/photo-1559592413-7cec4d0cae2b?w=800',
-        caption: 'Night lantern boat ride with the CS uni squad! Best Cao Lầu & Bánh Mì Phượng 🏮🛶',
+        caption: 'Cả nhóm đi thuyền ngắm đèn lồng, ăn cao lầu và bánh mì Phượng! 🏮🛶',
         likesCount: 128,
         commentsCount: 14,
         timeAgo: formatRelativeTime(now - 2 * 3600000),
@@ -183,7 +149,7 @@ export class PostRepositoryImpl implements IPostRepository {
         authorAvatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=120',
         destinationTag: '📍 Da Lat Pine Hills',
         imageUrl: 'https://images.unsplash.com/photo-1506973035872-a4ec16b8e8d9?w=800',
-        caption: 'Chilly morning coffee overlooking the pine forest ☕🌲',
+        caption: 'Cà phê sáng giữa rừng thông se lạnh ☕🌲',
         likesCount: 94,
         commentsCount: 8,
         timeAgo: formatRelativeTime(now - 86400000),

@@ -30,9 +30,9 @@ export const fontFamilies = {
 
 export const typography = {
   fontSizes: {
-    '2xs': 10,
-    xs: 11,
-    sm: 12,
+    '2xs': 12,
+    xs: 12,
+    sm: 13,
     base: 14,
     md: 16,
     lg: 18,
@@ -41,7 +41,7 @@ export const typography = {
     '3xl': 30,
   },
   lineHeights: {
-    '2xs': 14,
+    '2xs': 16,
     xs: 16,
     sm: 18,
     base: 20,

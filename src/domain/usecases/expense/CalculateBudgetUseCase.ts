@@ -13,6 +13,14 @@ export interface BudgetSummary {
   memberSplitSummary: Record<string, number>;
 }
 
+// Allocate whole đồng in selection order, so the shares always sum to the bill.
+export function splitBill(amount: number, uids: string[]) {
+  const members = uids?.length ? [...new Set(uids)] : ['Bạn'];
+  const base = Math.floor(amount / members.length);
+  const extra = amount % members.length;
+  return Object.fromEntries(members.map((id, i) => [id, base + (i < extra ? 1 : 0)]));
+}
+
 export class CalculateBudgetUseCase {
   public execute(totalBudget: number, expenses: ExpenseItem[]): BudgetSummary {
     const totalSpent = expenses.reduce((sum, item) => sum + item.amount, 0);
@@ -48,13 +56,8 @@ export class CalculateBudgetUseCase {
       categoryBreakdown[item.category] = (categoryBreakdown[item.category] || 0) + item.amount;
 
       // Add to split members
-      const members = item.splitMemberUids && item.splitMemberUids.length > 0
-        ? item.splitMemberUids
-        : ['You'];
-      const splitAmount = item.amount / members.length;
-
-      for (const member of members) {
-        memberSplitSummary[member] = (memberSplitSummary[member] || 0) + splitAmount;
+      for (const [member, share] of Object.entries(splitBill(item.amount, item.splitMemberUids))) {
+        memberSplitSummary[member] = (memberSplitSummary[member] || 0) + share;
       }
     }
 

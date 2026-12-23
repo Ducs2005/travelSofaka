@@ -1,62 +1,63 @@
 import React from 'react';
-import { View, Text, StyleSheet, Image, TouchableOpacity, ScrollView, Alert } from 'react-native';
+import { View, Text, StyleSheet, Image, TouchableOpacity, Alert } from 'react-native';
 import { palette, typography, radii, spacing, shadows } from '@/core/theme';
 import { Badge, Button, Card } from '@/presentation/components/common';
 import { useAppNavigation } from '@/presentation/navigation/NavigationContext';
 import { useTripStore } from '@/presentation/stores/tripStore';
-import { destinations, normalizeSearch } from './destinations';
+import { labels, resolvePlace } from './destinations';
+import { LibraryStatus, SavePlace } from './PlaceCard';
+import { PlaceReview } from './PlaceReview';
+import { usePlaceStore } from '@/presentation/stores/placeStore';
+import { useSocialStore } from '@/presentation/stores/socialStore';
+import { appendDestination } from '../planner/plannerDraft';
 
 export const DestinationDetailsScreen: React.FC = () => {
   const { params, goBack, navigate } = useAppNavigation();
-  const { activeTrip, updateTrip, saveActiveTrip } = useTripStore();
+  const { activeTrip, savePlan, isLoading } = useTripStore();
 
-  const place = destinations.find(item => item.id === params.id)
-    ?? destinations.find(item => normalizeSearch(item.title) === normalizeSearch(params.title ?? ''));
-  const title = place?.title ?? params.title;
-  const image = place?.image ?? params.image;
-
+  const uid = usePlaceStore(state => state.uid);
+  const posts = useSocialStore(state => state.posts);
+  const destination = resolvePlace(params);
+  if (!destination) return (
+    <Card><Text>Không tìm thấy địa điểm.</Text><Button title="Quay lại" onPress={goBack} /></Card>
+  );
+  const place = 'dailyBudget' in destination ? destination : undefined;
+  const title = place?.name ?? destination.title;
+  const { image } = destination;
+  const related = posts.filter(post => resolvePlace({ title: post.destinationTag })?.id === destination.id);
   const handleAddToTrip = async () => {
     if (!activeTrip) {
       Alert.alert('Chưa có chuyến đi', 'Hãy tạo hoặc mở một chuyến đi trước.');
       return;
     }
 
-    const alreadyAdded = activeTrip.destinations.some(
-      (destination) => normalizeSearch(destination) === normalizeSearch(title),
-    );
-    if (!alreadyAdded) {
-      updateTrip({ destinations: [...activeTrip.destinations, title] });
-    }
-
     try {
-      await saveActiveTrip();
+      const draft = appendDestination(activeTrip, title);
+      if (draft) await savePlan(draft, activeTrip.id);
       navigate('TRIP_PLANNER');
     } catch {
-      if (!alreadyAdded) updateTrip({ destinations: activeTrip.destinations });
       Alert.alert('Thêm chưa thành công', 'Không thể lưu điểm đến vào chuyến đi. Vui lòng thử lại.');
     }
   };
 
   return (
     <View style={styles.container}>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
+      <View style={styles.scroll}>
         {/* Top Hero Image */}
         <View style={styles.heroWrapper}>
-          <Image source={{ uri: image }} style={styles.heroImage} />
+          {!!image && <Image source={{ uri: image }} style={styles.heroImage} />}
           
           {/* Top Actions */}
           <View style={styles.topNav}>
-            <TouchableOpacity style={styles.circleBtn} onPress={goBack}>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Quay lại" style={styles.circleBtn} onPress={goBack}>
               <Text style={styles.backArrow}>←</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={[styles.circleBtn, { backgroundColor: palette.coral[500] }]}>
-              <Text style={{ color: palette.common.white }}>♥</Text>
-            </TouchableOpacity>
+            <SavePlace place={destination} />
           </View>
 
           {/* Hero Content */}
           <View style={styles.heroOverlay}>
-            {place && <Badge label={place.region.toUpperCase()} variant="coral" style={{ marginBottom: 4 }} />}
+            {place && <Badge label={place.regionVi.toUpperCase()} variant="coral" style={{ marginBottom: 4 }} />}
             <Text style={styles.heroTitle}>{title}</Text>
             {place && <Text style={styles.heroSubtitle}>{place.subtitle}</Text>}
           </View>
@@ -67,33 +68,47 @@ export const DestinationDetailsScreen: React.FC = () => {
             {/* Info Grid */}
             <View style={styles.infoGrid}>
               <View style={styles.infoCol}>
-                <Text style={styles.infoLabel}>EST. BUDGET</Text>
-                <Text style={[styles.infoVal, { color: palette.teal[600] }]}>{place.price}</Text>
+                <Text style={styles.infoLabel}>ƯỚC TÍNH/NGÀY</Text>
+                <Text style={[styles.infoVal, { color: palette.teal[700] }]}>{place.dailyBudget.toLocaleString('vi-VN')} ₫</Text>
               </View>
               <View style={styles.infoCol}>
-                <Text style={styles.infoLabel}>RATING</Text>
-                <Text style={[styles.infoVal, { color: palette.amber[500] }]}>{place.rating}</Text>
+                <Text style={styles.infoLabel}>LOẠI HÌNH</Text>
+                <Text style={[styles.infoVal, { color: palette.amber[500] }]}>{labels[place.category]}</Text>
               </View>
               <View style={styles.infoCol}>
-                <Text style={styles.infoLabel}>DURATION</Text>
+                <Text style={styles.infoLabel}>GỢI Ý</Text>
                 <Text style={styles.infoVal}>{place.duration}</Text>
               </View>
             </View>
 
             {/* About Section */}
             <Card style={styles.sectionCard}>
-              <Text style={styles.sectionHeader}>About Destination</Text>
+              <Text style={styles.sectionHeader}>Gợi ý trải nghiệm</Text>
               <Text style={styles.bodyText}>{place.about}</Text>
             </Card>
           </>
         )}
-      </ScrollView>
+        <LibraryStatus />
+        <PlaceReview key={uid + destination.id} place={destination} />
+        {related.length > 0 && (
+          <Card style={styles.sectionCard}>
+            <Text style={styles.sectionHeader}>Chia sẻ từ bảng tin</Text>
+            {related.slice(0, 4).map(post => (
+              <View key={post.id} style={{ marginTop: 10 }}>
+                <Text style={styles.infoVal}>{post.authorName} · {post.timeAgo}</Text>
+                <Text style={styles.bodyText}>{post.caption}</Text>
+              </View>
+            ))}
+          </Card>
+        )}
+      </View>
 
-      {/* Sticky Bottom Action Bar */}
+      {/* Actions */}
       <View style={styles.bottomBar}>
         {activeTrip && (
           <Button
-            title="+ Add to Trip"
+            title={appendDestination(activeTrip, title) ? "+ Thêm vào chuyến" : "Mở lịch trình"}
+            disabled={isLoading}
             variant="outline"
             size="sm"
             fullWidth={false}
@@ -101,7 +116,8 @@ export const DestinationDetailsScreen: React.FC = () => {
           />
         )}
         <Button
-          title="Plan trip →"
+          title="Tạo chuyến mới →"
+          disabled={isLoading}
           variant="secondary"
           size="sm"
           fullWidth={false}
@@ -118,7 +134,7 @@ const styles = StyleSheet.create({
     backgroundColor: palette.slate[50],
   },
   scroll: {
-    paddingBottom: 90,
+    paddingBottom: 4,
   },
   heroWrapper: {
     height: 260,
@@ -189,7 +205,7 @@ const styles = StyleSheet.create({
   infoLabel: {
     fontSize: typography.fontSizes['2xs'],
     fontWeight: typography.fontWeights.bold,
-    color: palette.slate[400],
+    color: palette.slate[500],
     marginBottom: 2,
   },
   infoVal: {
@@ -218,7 +234,7 @@ const styles = StyleSheet.create({
     backgroundColor: palette.common.white,
     borderTopWidth: 1,
     borderTopColor: palette.slate[100],
-    paddingHorizontal: spacing.xl,
+    paddingHorizontal: spacing.sm,
     paddingVertical: spacing.base,
     flexDirection: 'row',
     justifyContent: 'space-between',

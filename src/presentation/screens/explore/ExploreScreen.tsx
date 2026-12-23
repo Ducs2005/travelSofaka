@@ -1,96 +1,67 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, Image, TouchableOpacity } from 'react-native';
+import React from 'react';
+import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { palette, typography, radii, spacing } from '@/core/theme';
-import { Card, Badge, Input } from '@/presentation/components/common';
-import { useAppNavigation } from '@/presentation/navigation/NavigationContext';
-import { categories, Category, filterDestinations } from './destinations';
+import { Card, Input } from '@/presentation/components/common';
+import { defaultFilters, usePlaceStore } from '@/presentation/stores/placeStore';
+import { categories, labels, exploreResults } from './destinations';
+import { LibraryStatus, PlaceCard } from './PlaceCard';
 
 export const ExploreScreen: React.FC = () => {
-  const { navigate } = useAppNavigation();
-  const [selectedCategory, setSelectedCategory] = useState<Category>('All');
-  const [query, setQuery] = useState('');
-  const results = filterDestinations(query, selectedCategory);
-  const clearFilters = () => {
-    setQuery('');
-    setSelectedCategory('All');
-  };
+  const { entries, filters, filter } = usePlaceStore();
+  const saved = entries.filter(e => e.savedAt);
+  const results = exploreResults(filters, saved);
+  const { category, query, cheapest, savedOnly } = filters;
 
   return (
     <View style={styles.container}>
       <Card style={styles.searchCard}>
-        <Text style={styles.headerTitle}>Explore Vietnam 🇻🇳</Text>
+        <Text style={styles.headerTitle}>Khám phá Việt Nam</Text>
         <Input
-          accessibilityLabel="Search destinations by name or region"
-          placeholder="Search by name or region"
+          accessibilityLabel="Tìm địa điểm theo tên hoặc vùng"
+          placeholder="Tìm Hội An, miền Bắc, biển…"
           value={query}
-          onChangeText={setQuery}
+          onChangeText={text => filter({ query: text })}
           autoCorrect={false}
         />
-
-        {/* Category Pills */}
         <View style={styles.categoryRow}>
-          {categories.map((cat) => (
-            <TouchableOpacity
-              key={cat}
-              accessibilityRole="button"
-              accessibilityState={{ selected: selectedCategory === cat }}
-              onPress={() => setSelectedCategory(cat)}
-              style={[
-                styles.categoryPill,
-                selectedCategory === cat && styles.categoryPillActive,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.categoryText,
-                  selectedCategory === cat && styles.categoryTextActive,
-                ]}
-              >
-                {cat === 'Beaches' ? '🏖️ Beaches' : cat === 'Mountains' ? '⛰️ Mountains' : cat}
-              </Text>
+          {categories.map(cat => (
+            <TouchableOpacity key={cat} accessibilityRole="button"
+              accessibilityState={{ selected: category === cat }}
+              onPress={() => filter({ category: cat })}
+              style={[styles.categoryPill, category === cat && styles.categoryPillActive]}>
+              <Text style={[styles.categoryText, category === cat && styles.categoryTextActive]}>{labels[cat]}</Text>
             </TouchableOpacity>
           ))}
         </View>
-
-        {(query.length > 0 || selectedCategory !== 'All') && (
-          <View style={styles.summary}>
-            <Text accessibilityLiveRegion="polite" style={styles.categoryText}>
-              {results.length === 1 ? '1 destination' : results.length + ' destinations'}
-            </Text>
-            <TouchableOpacity accessibilityRole="button" onPress={clearFilters} hitSlop={8}>
-              <Text style={styles.clear}>Clear filters</Text>
+        <View style={styles.categoryRow}>
+          <TouchableOpacity onPress={() => filter({ savedOnly: !savedOnly })}
+            accessibilityState={{ selected: savedOnly }}
+            style={[styles.categoryPill, savedOnly && styles.categoryPillActive]}>
+            <Text style={[styles.categoryText, savedOnly && styles.categoryTextActive]}>♥ Đã lưu ({saved.length})</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => filter({ cheapest: !cheapest })}
+            accessibilityState={{ selected: cheapest }}
+            style={[styles.categoryPill, cheapest && styles.categoryPillActive]}>
+            <Text style={[styles.categoryText, cheapest && styles.categoryTextActive]}>Giá thấp trước ↑</Text>
+          </TouchableOpacity>
+        </View>
+        <View style={styles.summary}>
+          <Text accessibilityLiveRegion="polite" style={styles.categoryText}>{results.length} địa điểm</Text>
+          {(query || category !== 'All' || cheapest || savedOnly) ? (
+            <TouchableOpacity onPress={() => filter(defaultFilters)} hitSlop={8}>
+              <Text style={styles.clear}>Xóa bộ lọc</Text>
             </TouchableOpacity>
-          </View>
-        )}
+          ) : null}
+        </View>
       </Card>
-
-      {results.length === 0 && (
+      <LibraryStatus />
+      {!results.length && (
         <Card>
-          <Text style={styles.headerTitle}>No destinations found</Text>
-          <Text style={styles.destSubtitle}>Try another name or region, or clear the filters.</Text>
+          <Text style={styles.headerTitle}>{savedOnly && !saved.length ? 'Chưa lưu địa điểm nào' : 'Không tìm thấy địa điểm'}</Text>
+          <Text style={styles.categoryText}>{savedOnly && !saved.length ? 'Xóa bộ lọc rồi nhấn trái tim ở nơi bạn muốn đến.' : 'Thử tên khác hoặc xóa bộ lọc.'}</Text>
         </Card>
       )}
-      {results.map((item) => (
-        <TouchableOpacity
-          key={item.id}
-          activeOpacity={0.88}
-          onPress={() => navigate('DESTINATION_DETAILS', item)}
-        >
-          <Card padding="none" style={styles.destCard}>
-            <View style={styles.imageWrapper}>
-              <Image source={{ uri: item.image }} style={styles.destImage} />
-              <Badge label={item.price} variant="teal" style={styles.priceBadge} />
-            </View>
-            <View style={styles.cardInfo}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.destTitle}>{item.title}</Text>
-                <Text style={styles.destSubtitle}>{item.subtitle}</Text>
-              </View>
-              <Text style={styles.ratingText}>{item.rating.split(' ')[0]} {item.rating.split(' ')[1]}</Text>
-            </View>
-          </Card>
-        </TouchableOpacity>
-      ))}
+      {results.map(item => <PlaceCard key={item.id} item={item} />)}
     </View>
   );
 };
@@ -126,13 +97,13 @@ const styles = StyleSheet.create({
     marginTop: spacing.xs,
   },
   categoryPill: {
-    paddingVertical: 6,
+    paddingVertical: 10,
     paddingHorizontal: 12,
     borderRadius: radii.full,
     backgroundColor: palette.slate[100],
   },
   categoryPillActive: {
-    backgroundColor: palette.teal[600],
+    backgroundColor: palette.teal[700],
   },
   categoryText: {
     fontSize: typography.fontSizes.xs,
@@ -141,42 +112,5 @@ const styles = StyleSheet.create({
   },
   categoryTextActive: {
     color: palette.common.white,
-  },
-  destCard: {
-    backgroundColor: palette.common.white,
-  },
-  imageWrapper: {
-    height: 140,
-    width: '100%',
-    position: 'relative',
-  },
-  destImage: {
-    width: '100%',
-    height: '100%',
-  },
-  priceBadge: {
-    position: 'absolute',
-    bottom: 8,
-    right: 8,
-  },
-  cardInfo: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: spacing.base,
-  },
-  destTitle: {
-    fontSize: typography.fontSizes.sm,
-    fontWeight: typography.fontWeights.extrabold,
-    color: palette.slate[900],
-  },
-  destSubtitle: {
-    fontSize: typography.fontSizes['2xs'],
-    color: palette.slate[500],
-    marginTop: 2,
-  },
-  ratingText: {
-    fontSize: typography.fontSizes.xs,
-    fontWeight: typography.fontWeights.extrabold,
-    color: palette.amber[500],
   },
 });

@@ -30,28 +30,24 @@ socialStore (Zustand)
 UseCases: GetFeedPosts / CreatePost / ToggleLikePost / GetPostComments / AddComment
       │
       ▼
-PostRepositoryImpl  ──────────────►  Cloudinary         (nén ảnh + upload)
-      │                                    │
-      │                                    ▼
-      ├──────────────►  Firestore `posts` (+ subcollection `comments`)
-      │
-      ▼
-SQLite: posts_cache  +  sync_queue  ◄──── SyncEngine (NetInfo) ────► Firestore
+PostRepositoryImpl → SQLite (posts_cache, post_likes, sync_queue)
+                         ↓
+                  SyncEngine → Cloudinary (ảnh) → Firestore (bài viết)
 ```
 
 ### Đọc (offline-first)
-1. Đọc ngay `posts_cache` trong SQLite → UI hiển thị tức thì.
+1. Đọc bài công khai đã đồng bộ và bài chờ của đúng tài khoản hiện tại từ SQLite.
 2. Gọi Firestore để làm mới; thành công thì ghi đè cache (`INSERT OR REPLACE`).
-3. Gộp 2 nguồn bằng `mergeFeedPosts()`: bài `is_synced = 0` trong máy luôn được giữ, bỏ trùng theo `id`, sắp xếp mới nhất trước.
+3. Gộp 2 nguồn bằng `mergeFeedPosts()`: bài chờ của tài khoản hiện tại được giữ, bỏ trùng theo `id`, sắp xếp mới nhất trước.
 4. Mất mạng → dùng cache; cache trống → dùng dữ liệu mẫu (`seedDemoPosts`) để UI không trắng.
 
-### Ghi (khi đăng bài)
-1. Nén ảnh bằng `expo-image-manipulator` (rộng tối đa 1080px, JPEG quality 0.7).
-2. Upload lên Cloudinary (unsigned upload preset) → lấy `secure_url`.
-3. Ghi Firestore `posts`; thành công → lưu cache với `is_synced = 1`.
-4. Nếu upload/Firestore lỗi (ngoại tuyến) → lưu `posts_cache` với `is_synced = 0` và
-   `enqueue('posts', 'INSERT', {...post, localImageUri})`.
-   Ảnh gốc được giữ lại trong payload để Sync Engine upload bù sau.
+### Ghi khi đăng bài
+1. Tạo ID ổn định và sao chép ảnh vào thư mục tài liệu riêng của app bằng `expo-file-system`.
+2. Ghi bài và thao tác chờ có `owner_uid` trong cùng giao dịch. Nếu ghi thất bại, dọn bản sao và giữ ảnh gốc.
+3. Khi có mạng, tải ảnh lên Cloudinary rồi lưu URL trong hàng đợi. Nếu bước đăng bài lỗi, lần thử sau dùng lại URL.
+4. Khi máy chủ xác nhận, cập nhật URL ảnh trong bộ đệm và xóa thao tác trong cùng giao dịch trước khi dọn bản sao.
+
+Khi nâng cấp, app cố gắng sao chép ảnh cũ còn đọc được. Thao tác cũ không xác định được chủ, ví dụ lượt thích chỉ chứa tác giả bài, vẫn nằm trong SQLite với `owner_uid` rỗng (NULL) và không tự gửi.
 
 ---
 
@@ -60,7 +56,8 @@ SQLite: posts_cache  +  sync_queue  ◄──── SyncEngine (NetInfo) ──�
 | Bảng | Vai trò | Cột đồng bộ |
 |:--|:--|:--|
 | `posts_cache` | Bộ đệm bảng tin | `is_synced` (0 = chờ đẩy lên Firestore) |
-| `sync_queue` | Hàng đợi thao tác chưa gửi được | `table_name`, `action`, `payload_json`, `retry_count` |
+| `post_likes` | Lượt thích trên thiết bị | `uid`, `post_id` |
+| `sync_queue` | Hàng đợi theo tài khoản | `owner_uid`, `table_name`, `action`, `payload_json`, `retry_count` |
 
 `posts_cache` bản Sprint 1 chưa có cột `is_synced`; `initDatabase()` tự kiểm tra
 `PRAGMA table_info(posts_cache)` và chạy `ALTER TABLE ... ADD COLUMN` khi nâng cấp,
@@ -71,12 +68,12 @@ nên máy đã cài app cũ không cần xoá dữ liệu.
 ## 4. Sync Engine (`src/data/datasources/sync/`)
 
 - `SyncEngine.start()` đăng ký `NetInfo.addEventListener`. Khi thiết bị **từ offline chuyển sang online** → gọi `syncNow()`.
-  Mở app khi đã có mạng cũng đồng bộ ngay các thay đổi tồn đọng.
+  Chỉ đọc và xử lý hàng đợi khi UID đăng nhập trong app trùng với Firebase Auth. Mỗi lần đổi tài khoản, app xóa trạng thái bảng tin trong bộ nhớ và kiểm tra hàng đợi của phiên mới.
 - `drainSyncQueue()` đẩy **tuần tự theo `created_at`** từng bản ghi lên Firestore:
   `posts` → `postRemote.upsertPost()` (kèm upload bù ảnh nếu có `localImageUri`),
   `trips` → `tripRemote.upsertTrip()`, `expenses` → `expenseRemote.upsertExpense()`.
 - Thành công: xoá khỏi `sync_queue`, đánh dấu `is_synced = 1`.
-- Thất bại: `retry_count + 1`; sau **5 lần** thì loại bản ghi để tránh lặp vô hạn.
+- Thất bại: `retry_count + 1`; sau **5 lần** thì tạm dừng, giữ dữ liệu và cho phép chủ tài khoản bấm **Thử lại**.
 - Đang ngoại tuyến thì `syncNow()` không chạy để không tiêu hao `retry_count`.
 - Xung đột: **Last-Write-Wins theo `createdAt`** (bản ghi local mới hơn sẽ ghi đè Firestore bằng `setDoc(..., { merge: true })`).
 
@@ -106,7 +103,7 @@ lỗi quyền (`permission-denied`) hay tài liệu không tồn tại thì th�
 4. **+ Create Post**: chọn ảnh từ thư viện (hoặc chụp), nhập caption → **Publish**.
    Ảnh được nén 1080px rồi upload Cloudinary; bài viết xuất hiện ngay đầu bảng tin.
 5. **Demo ngoại tuyến:** bật Chế độ trên máy bay → tạo bài viết mới → bài hiện ngay với nhãn **“Chờ đồng bộ”**,
-   banner vàng báo *“1 mục chờ đồng bộ lên Firestore”*.
+   banner vàng báo *“1 mục chờ đồng bộ”*.
 6. Tắt Chế độ trên máy bay → Sync Engine tự đẩy hàng đợi; bấm **“Đồng bộ ↻”** để chủ động kiểm tra.
    Nhãn “Chờ đồng bộ” biến mất, ảnh trên Firestore là URL Cloudinary thật.
 
@@ -114,6 +111,7 @@ lỗi quyền (`permission-denied`) hay tài liệu không tồn tại thì th�
 ```bash
 npm run typecheck   # TypeScript strict — 0 lỗi
 npm run test:offline  # 21 assertion cho drain queue + merge feed + nhãn thời gian
+npm run test:integrity  # SQLite trên đĩa, đổi phiên, ảnh và phục hồi sau lỗi, dùng dịch vụ giả
 npm run test:cloudinary # upload ảnh thật lên Cloudinary, in ra secure_url
 npm run test:social-e2e # 7 bước end-to-end: Auth → Cloudinary → Firestore → Like → Comment → Rules
 ```
@@ -124,12 +122,10 @@ npm run test:social-e2e # 7 bước end-to-end: Auth → Cloudinary → Firestor
 
 - **Bình luận không có chế độ offline** (không lưu bảng riêng): khi mất mạng UI báo “Cần kết nối mạng để bình luận”.
   Lý do: schema Sprint 1 đã chốt 5 bảng, thêm bảng comment sẽ lệch ERD trong báo cáo.
-- **Lượt thích** lưu bằng `increment(±1)` trên document `posts`, chưa lưu danh sách `uid` đã thích
-  (đủ cho demo; muốn chống thích trùng cần bảng `post_likes`).
+- Lượt thích lưu riêng theo UID trên thiết bị. Máy chủ dùng bộ đếm tăng giảm, chưa chống thích trùng giữa nhiều thiết bị.
 - **Rule Firestore phải deploy** (`firebase deploy --only firestore:rules`) thì người khác mới thả tim /
   tăng `commentsCount` được; file trong repo mới là bản nguồn.
-- Ảnh trong `sync_queue` trỏ tới file cache của `expo-image-manipulator`; nếu hệ điều hành dọn cache
-  trước khi có mạng lại thì lần đồng bộ đó thất bại và bản ghi bị loại sau 5 lần thử.
+- Xóa dữ liệu ứng dụng hoặc gỡ app sẽ mất các ảnh chờ chưa tải lên. Ảnh cũ đã bị hệ điều hành xóa trước khi nâng cấp không thể phục hồi từ URI.
 - Danh sách bài viết trong cache không tự xoá bài đã bị xoá trên Firestore cho tới lần đọc online kế tiếp.
 
 ---
@@ -146,7 +142,7 @@ npm run test:social-e2e # 7 bước end-to-end: Auth → Cloudinary → Firestor
    Signing mode **Unsigned** → điền `EXPO_PUBLIC_CLOUDINARY_CLOUD_NAME` và
    `EXPO_PUBLIC_CLOUDINARY_UPLOAD_PRESET` vào `.env`.
    Nếu thiếu 2 biến này, mọi lần upload ảnh đều thất bại (bài viết nằm ở trạng thái “Chờ đồng bộ”
-   rồi bị loại sau 5 lần thử).
+   rồi tạm dừng sau 5 lần thử).
 
 4. **Kiểm tra nhanh bằng Node** (không cần mở app):
    ```bash

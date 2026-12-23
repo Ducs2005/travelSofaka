@@ -1,28 +1,35 @@
+import { FormHeader } from '@/presentation/components/common/FormHeader';
+import { displayError, displayDate, displayTime } from '@/core/utils/display';
+import { tripDate } from '@/domain/usecases/trip/tripDates';
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Alert } from 'react-native';
 import { palette, typography, radii, spacing } from '@/core/theme';
 import { Card, Badge, Button, Input } from '@/presentation/components/common';
 import { useTripStore } from '@/presentation/stores/tripStore';
 import { useAppNavigation } from '@/presentation/navigation/NavigationContext';
 import { Activity } from '@/domain/entities/activity';
+import { plannerDraft } from './plannerDraft';
 
 export const TripPlannerScreen: React.FC = () => {
   const { goBack, navigate, params } = useAppNavigation();
-  const { activeTrip, selectedDayIndex, setSelectedDayIndex, addActivity, updateActivity, removeActivity, saveActiveTrip, generateItinerary, isLoading, updateTrip } = useTripStore();
+  const { activeTrip: current, selectedDayIndex, setSelectedDayIndex, addActivity, updateActivity, removeActivity, savePlan, isLoading } = useTripStore();
+  const [draft] = useState(() => plannerDraft(params, current));
+  const { editId } = draft;
+  const activeTrip = current?.id === editId ? current : null;
   const [newActivityTitle, setNewActivityTitle] = useState('');
-  const [tripTitle, setTripTitle] = useState(params.destinationTitle ? `${params.destinationTitle} Summer Squad` : activeTrip?.title ?? 'Da Nang – Hoi An Summer Squad');
-  const [destination, setDestination] = useState<string>(params.destinationTitle ?? activeTrip?.destinations.join(', ') ?? 'Da Nang');
-  const [days, setDays] = useState('3');
+  const [tripTitle, setTripTitle] = useState(draft.title);
+  const [destination, setDestination] = useState(draft.destination);
+  const destinations = Array.from(new Set(destination.split(',').map(item => item.trim()).filter(Boolean)));
+  const [days, setDays] = useState(activeTrip
+    ? String(Math.max(1, Math.round((tripDate(activeTrip.endDate).getTime() - tripDate(activeTrip.startDate).getTime()) / 86400000) + 1))
+    : '3');
   const [budget, setBudget] = useState(String(activeTrip?.budgetTotal ?? 3000000));
-  const [startDate, setStartDate] = useState(activeTrip?.startDate ?? new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }));
+  const [startDate, setStartDate] = useState(displayDate(activeTrip?.startDate ?? new Date()));
   const [preferences, setPreferences] = useState('Ẩm thực địa phương, văn hóa và thiên nhiên');
-  const [isPreview, setIsPreview] = useState(Boolean(params.destinationTitle));
   const [plannerError, setPlannerError] = useState('');
+  const [retryAI, setRetryAI] = useState(false);
   const [editingActivityId, setEditingActivityId] = useState<string | null>(null);
   const [editingActivityTitle, setEditingActivityTitle] = useState('');
-
-  const destinations = Array.from(new Set(destination.split(',').map(item => item.trim()).filter(Boolean)));
-  const budgetAmount = Number(budget.replace(/[\s,]/g, ''));
 
   const handleAddActivity = async () => {
     if (!newActivityTitle.trim() || !activeTrip) return;
@@ -31,7 +38,7 @@ export const TripPlannerScreen: React.FC = () => {
         id: 'act_' + Date.now(),
         tripId: activeTrip.id,
         dayIndex: selectedDayIndex,
-        time: '10:00 AM',
+        time: '10:00',
         title: newActivityTitle.trim(),
         locationName: activeTrip.destinations[0],
         estimatedCost: 100000,
@@ -43,42 +50,29 @@ export const TripPlannerScreen: React.FC = () => {
     }
   };
 
-  const handleSaveTrip = async () => {
-    const dayCount = Number(days);
-    if (!tripTitle.trim() || !destinations.length || !Number.isFinite(budgetAmount) || budgetAmount <= 0 || !Number.isInteger(dayCount) || dayCount < 1 || dayCount > 14 || Number.isNaN(new Date(startDate).getTime())) {
-      Alert.alert('Thiếu thông tin', 'Kiểm tra tên chuyến đi, điểm đến, ngày khởi hành, số ngày và ngân sách.');
+  const save = async (withAI: boolean) => {
+    if (isLoading) return;
+    const count = Number(days);
+    const amount = Number(budget.replace(/[\s,.]/g, ''));
+    const start = tripDate(startDate);
+    setRetryAI(false);
+    if (!tripTitle.trim() || !destinations.length || !Number.isSafeInteger(amount) || amount <= 0 ||
+        !Number.isInteger(count) || count < 1 || count > 14 || Number.isNaN(start.getTime())) {
+      setPlannerError('Kiểm tra tên, điểm đến, ngày khởi hành (ngày/tháng/năm), số ngày (1–14) và ngân sách dương.');
       return;
     }
-    const parsedEndDate = new Date(startDate);
-    parsedEndDate.setDate(parsedEndDate.getDate() + dayCount - 1);
-    updateTrip({
-      title: tripTitle.trim(),
-      destinations,
-      budgetTotal: budgetAmount,
-      startDate: new Date(startDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-      endDate: parsedEndDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-    });
-    try {
-      await saveActiveTrip();
-      setIsPreview(false);
-      Alert.alert('Đã lưu', 'Chuyến đi đã được lưu trên thiết bị và đồng bộ nếu có mạng.');
-    } catch {
-      Alert.alert('Lưu chưa thành công', 'Không thể lưu chuyến đi vào bộ nhớ thiết bị.');
-    }
-  };
-
-  const handleGenerateItinerary = async () => {
-    const dayCount = Number(days);
-    if (!tripTitle.trim() || !destinations.length || !Number.isInteger(dayCount) || dayCount < 1 || dayCount > 14 || !Number.isFinite(budgetAmount) || budgetAmount <= 0 || Number.isNaN(new Date(startDate).getTime())) {
-      setPlannerError('Nhập tên chuyến đi, điểm đến, ngày khởi hành hợp lệ, 1–14 ngày và ngân sách lớn hơn 0.');
-      return;
-    }
+    const end = new Date(start);
+    end.setDate(end.getDate() + count - 1);
     setPlannerError('');
     try {
-      await generateItinerary(destinations[0], dayCount, budgetAmount, preferences, tripTitle.trim(), startDate);
-      setIsPreview(false);
+      await savePlan({
+        title: tripTitle.trim(), destinations, budgetTotal: amount,
+        startDate: displayDate(start), endDate: displayDate(end),
+      }, editId, withAI ? { days: count, preferences } : undefined);
+      navigate('TRIP_DETAILS');
     } catch (error) {
-      setPlannerError(error instanceof Error ? error.message : 'Không thể tạo lịch trình. Vui lòng thử lại.');
+      setRetryAI(withAI);
+      setPlannerError(displayError(error, 'Không lưu được chuyến đi.'));
     }
   };
 
@@ -106,120 +100,106 @@ export const TripPlannerScreen: React.FC = () => {
 
   return (
     <View style={styles.container}>
-      {/* Top Header */}
-      <View style={styles.headerBar}>
-        <TouchableOpacity onPress={goBack}>
-          <Text style={styles.backBtnText}>← Back</Text>
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Trip Planner</Text>
-        <TouchableOpacity disabled={isLoading || !activeTrip} onPress={handleSaveTrip}>
-          <Text style={styles.saveBtnText}>Save</Text>
-        </TouchableOpacity>
-      </View>
+      <FormHeader onBack={goBack} title={editId ? 'Sửa chuyến đi' : 'Tạo chuyến đi'} />
 
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.scroll}>
+      <View style={styles.scroll}>
         {/* Trip Meta Card */}
         <Card style={styles.metaCard}>
-          {isPreview && activeTrip && (
-            <Text style={styles.helperText}>
-              Bản nháp. Lưu sẽ cập nhật chuyến “{activeTrip.title}”. Tạo lịch bằng AI sẽ thay thế lịch hiện tại.
-            </Text>
-          )}
-          <Input label="TRIP TITLE" value={tripTitle} onChangeText={setTripTitle} placeholder="Summer trip" />
-          <Input label="DESTINATIONS (separate with commas)" value={destination} onChangeText={setDestination} placeholder="Da Nang, Hoi An" />
-          <Input label="START DATE" value={startDate} onChangeText={setStartDate} placeholder="Nov 12, 2026" />
+          {!editId && <Text style={styles.helperText}>Bản nháp chuyến mới. Chuyến đang mở sẽ được giữ nguyên.</Text>}
+          <Input label="TÊN CHUYẾN ĐI" value={tripTitle} onChangeText={setTripTitle} placeholder="Chuyến đi mùa hè" />
+          <Input label="ĐIỂM ĐẾN (cách nhau bằng dấu phẩy)" value={destination} onChangeText={setDestination} placeholder="Đà Nẵng, Hội An" />
+          <Input label="NGÀY BẮT ĐẦU" value={startDate} onChangeText={setStartDate} placeholder="ngày/tháng/năm" />
 
           <View style={styles.rowGrid}>
             <View style={styles.gridBox}>
-              <Input label="DAYS" value={days} onChangeText={setDays} keyboardType="number-pad" containerStyle={{ marginBottom: 0 }} />
+              <Input label="SỐ NGÀY" value={days} onChangeText={setDays} keyboardType="number-pad" containerStyle={{ marginBottom: 0 }} />
             </View>
-            <View style={styles.gridBox}><Input label="BUDGET (VND)" value={budget} onChangeText={setBudget} keyboardType="number-pad" containerStyle={{ marginBottom: 0 }} /></View>
+            <View style={styles.gridBox}><Input label="NGÂN SÁCH (₫)" value={budget} onChangeText={setBudget} keyboardType="number-pad" containerStyle={{ marginBottom: 0 }} /></View>
           </View>
 
-          <Input label="PREFERENCES" value={preferences} onChangeText={setPreferences} multiline placeholder="Ẩm thực, thiên nhiên..." />
-          <Button title={isLoading ? 'Đang tạo lịch trình…' : plannerError ? 'Thử lại' : '✨ Generate itinerary with AI'} variant="primary" isLoading={isLoading} onPress={handleGenerateItinerary} />
-          {plannerError ? <Text style={styles.errorText}>{plannerError}</Text> : <Text style={styles.helperText}>AI sẽ tạo lịch cho điểm đến đầu tiên.</Text>}
+          <Input label="SỞ THÍCH" value={preferences} onChangeText={setPreferences} multiline placeholder="Ẩm thực, thiên nhiên..." />
+          <Button title={retryAI ? 'Thử lại với AI' : 'Tạo lịch trình với AI'} variant="primary" isLoading={isLoading} onPress={() => void save(true)} />
+          {plannerError ? <Text style={styles.errorText}>{plannerError}</Text> : <Text style={styles.helperText}>
+            AI sẽ tạo lịch cho điểm đến đầu tiên.{editId ? ' Lịch mới sẽ thay thế các hoạt động hiện tại.' : ''}
+          </Text>}
 
           <View style={styles.badgeRow}>
             {destinations.map((item) => <Badge key={item} label={`📍 ${item}`} variant="teal" />)}
           </View>
         </Card>
 
-        {!isPreview && (
-          <>
-            {/* Day Selector */}
-            <View style={styles.daySelector}>
-              {Array.from({ length: visibleDayCount }, (_, index) => index + 1).map((day) => (
-                <TouchableOpacity
-                  key={day}
-                  onPress={() => setSelectedDayIndex(day)}
-                  style={[
-                    styles.dayButton,
-                    selectedDayIndex === day && styles.dayButtonActive,
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.dayButtonText,
-                      selectedDayIndex === day && styles.dayButtonTextActive,
-                    ]}
-                  >
-                    Day {day}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
+        {activeTrip && <>
+        {/* Day Selector */}
+        <View style={styles.daySelector}>
+          {Array.from({ length: visibleDayCount }, (_, index) => index + 1).map((day) => (
+            <TouchableOpacity
+              key={day}
+              onPress={() => setSelectedDayIndex(day)}
+              style={[
+                styles.dayButton,
+                selectedDayIndex === day && styles.dayButtonActive,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.dayButtonText,
+                  selectedDayIndex === day && styles.dayButtonTextActive,
+                ]}
+              >
+                Ngày {day}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
 
-            {/* Day Activities */}
-            <Card style={styles.activitiesCard}>
-              <Text style={styles.sectionTitle}>Daily Schedule (Day {selectedDayIndex})</Text>
-              {(activeTrip?.activities ?? [])
-                .filter((a) => a.dayIndex === selectedDayIndex)
-                .map((act) => (
-                  <View key={act.id} style={styles.activityItem}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.activityTime}>{act.time} · {act.locationName ?? destination}</Text>
-                      {editingActivityId === act.id ? <Input value={editingActivityTitle} onChangeText={setEditingActivityTitle} containerStyle={{ marginTop: spacing.xs, marginBottom: 0 }} /> : <Text style={styles.activityTitle}>{act.title}</Text>}
-                      {typeof act.estimatedCost === 'number' && <Text style={styles.activityCost}>{act.estimatedCost.toLocaleString()} VND</Text>}
-                    </View>
-                    <View style={styles.activityActions}>
-                      <TouchableOpacity onPress={() => void handleEditActivity(act)}><Text style={styles.activityAction}>{editingActivityId === act.id ? 'Save' : 'Edit'}</Text></TouchableOpacity>
-                      <TouchableOpacity onPress={async () => {
-                        try {
-                          await removeActivity(act.id);
-                        } catch {
-                          Alert.alert('Xóa chưa thành công', 'Không thể xóa hoạt động.');
-                        }
-                      }}><Text style={styles.removeAction}>Remove</Text></TouchableOpacity>
-                    </View>
-                  </View>
-                ))}
+        {/* Day Activities */}
+        <Card style={styles.activitiesCard}>
+          <Text style={styles.sectionTitle}>Lịch trình ngày {selectedDayIndex}</Text>
+          {(activeTrip?.activities ?? [])
+            .filter((a) => a.dayIndex === selectedDayIndex)
+            .map((act) => (
+              <View key={act.id} style={styles.activityItem}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.activityTime}>{displayTime(act.time)} · {act.locationName ?? destination}</Text>
+                  {editingActivityId === act.id ? <Input value={editingActivityTitle} onChangeText={setEditingActivityTitle} containerStyle={{ marginTop: spacing.xs, marginBottom: 0 }} /> : <Text style={styles.activityTitle}>{act.title}</Text>}
+                  {typeof act.estimatedCost === 'number' && <Text style={styles.activityCost}>{act.estimatedCost.toLocaleString('vi-VN')} ₫</Text>}
+                </View>
+                <View style={styles.activityActions}>
+                  <TouchableOpacity onPress={() => void handleEditActivity(act)}><Text style={styles.activityAction}>{editingActivityId === act.id ? 'Lưu' : 'Sửa'}</Text></TouchableOpacity>
+                  <TouchableOpacity onPress={() => Alert.alert('Xóa hoạt động?', act.title, [
+                    { text: 'Hủy', style: 'cancel' },
+                    { text: 'Xóa', style: 'destructive', onPress: async () => {
+                      try { await removeActivity(act.id); }
+                      catch { Alert.alert('Không thể xóa hoạt động.'); }
+                    } },
+                  ])}><Text style={styles.removeAction}>Xóa</Text></TouchableOpacity>
+                </View>
+              </View>
+            ))}
 
-              <Input
-                placeholder="Thêm hoạt động mới vào Day..."
-                value={newActivityTitle}
-                onChangeText={setNewActivityTitle}
-                containerStyle={{ marginTop: spacing.md }}
-              />
-              <Button
-                title="+ Add Activity to Day"
-                variant="outline"
-                size="sm"
-                onPress={handleAddActivity}
-              />
-            </Card>
+          <Input
+            placeholder="Nhập tên hoạt động"
+            value={newActivityTitle}
+            onChangeText={setNewActivityTitle}
+            containerStyle={{ marginTop: spacing.md }}
+          />
+          <Button
+            title="+ Thêm hoạt động"
+            variant="outline"
+            size="sm"
+            onPress={handleAddActivity}
+          />
+        </Card>
 
-            {/* Big Dashboard Button */}
-            <Button
-              title="Open Trip Itinerary Dashboard →"
-              variant="secondary"
-              size="lg"
-              onPress={() => navigate('TRIP_DETAILS')}
-              style={{ marginTop: spacing.base }}
-            />
-          </>
-        )}
-      </ScrollView>
+        </>}
+        <Button
+          title={isLoading ? "Đang lưu…" : "Lưu và mở chuyến đi"}
+          variant="secondary"
+          size="lg"
+          onPress={() => void save(false)}
+          style={{ marginTop: spacing.base }}
+        />
+      </View>
     </View>
   );
 };
@@ -228,31 +208,6 @@ const styles = StyleSheet.create({
   container: {
     gap: spacing.base,
     paddingBottom: 24,
-  },
-  headerBar: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: palette.common.white,
-    padding: spacing.base,
-    borderRadius: radii.lg,
-    borderWidth: 1,
-    borderColor: palette.slate[100],
-  },
-  backBtnText: {
-    fontSize: typography.fontSizes.xs,
-    fontWeight: typography.fontWeights.bold,
-    color: palette.slate[700],
-  },
-  headerTitle: {
-    fontSize: typography.fontSizes.sm,
-    fontWeight: typography.fontWeights.extrabold,
-    color: palette.slate[900],
-  },
-  saveBtnText: {
-    fontSize: typography.fontSizes.xs,
-    fontWeight: typography.fontWeights.bold,
-    color: palette.teal[600],
   },
   errorText: {
     color: palette.rose[500],
@@ -271,35 +226,35 @@ const styles = StyleSheet.create({
     backgroundColor: palette.common.white,
   },
   rowGrid: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     gap: spacing.sm,
     marginBottom: spacing.base,
   },
   gridBox: {
-    flex: 1,
-    backgroundColor: palette.slate[50],
-    borderWidth: 1,
-    borderColor: palette.slate[200],
-    borderRadius: radii.md,
-    padding: spacing.base,
+    flexGrow: 1,
+    flexBasis: 125,
   },
   badgeRow: {
     flexDirection: 'row',
     gap: spacing.xs,
   },
   daySelector: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     gap: spacing.sm,
   },
   dayButton: {
-    flex: 1,
+    minWidth: 76,
+    minHeight: 44,
+    justifyContent: 'center',
     paddingVertical: spacing.sm,
     backgroundColor: palette.slate[200],
     borderRadius: radii.md,
     alignItems: 'center',
   },
   dayButtonActive: {
-    backgroundColor: palette.teal[600],
+    backgroundColor: palette.teal[700],
   },
   dayButtonText: {
     fontSize: typography.fontSizes.sm,

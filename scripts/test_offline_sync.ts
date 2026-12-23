@@ -9,7 +9,7 @@ function createFakeQueue(initial: SyncQueueItem[]) {
   let items = [...initial];
   return {
     items: () => items,
-    getPending: async (limit: number = 50) => items.slice(0, limit),
+    getPending: async (limit: number = 50) => items.filter(item => item.retryCount < MAX_RETRY_COUNT).slice(0, limit),
     remove: async (id: string) => {
       items = items.filter((item) => item.id !== id);
     },
@@ -18,7 +18,7 @@ function createFakeQueue(initial: SyncQueueItem[]) {
         item.id === id ? { ...item, retryCount: item.retryCount + 1 } : item
       );
     },
-    countPending: async () => items.length,
+    countPending: async () => items.filter(item => item.retryCount < MAX_RETRY_COUNT).length,
   };
 }
 
@@ -49,7 +49,7 @@ function makePost(id: string, createdAt: number, isSynced = true): TravelPost {
     caption: 'Cafe sáng bên sông Hoài',
     likesCount: 0,
     commentsCount: 0,
-    timeAgo: 'Just now',
+    timeAgo: 'Vừa xong',
     createdAt,
     isSynced,
   };
@@ -96,14 +96,13 @@ async function runTests() {
   assert(result2.remaining === 1, `Bản ghi vẫn nằm trong hàng đợi: remaining=${result2.remaining}`);
   assert(queue2.items()[0].retryCount === 1, `retry_count tăng lên 1: ${queue2.items()[0].retryCount}`);
 
-  // TEST 3: Bản ghi "hỏng" bị loại sau MAX_RETRY_COUNT lần thất bại
-  console.log('\n--- Test 3: Loại bản ghi hỏng sau số lần thử tối đa ---');
+  console.log('--- Test 3: Tạm dừng sau 5 lần lỗi ---');
   const queue3 = createFakeQueue([makeQueuedItem('sync_3', 3000, MAX_RETRY_COUNT - 1)]);
   const result3 = await drainSyncQueue(queue3, async () => {
     throw new Error('Permission denied');
   });
   assert(result3.failed === 1, `Ghi nhận thất bại: failed=${result3.failed}`);
-  assert(result3.remaining === 0, `Bản ghi hỏng bị loại bỏ: remaining=${result3.remaining}`);
+  assert(result3.remaining === 0 && queue3.items()[0]?.retryCount === 5, 'Tạm dừng và giữ bản ghi');
 
   // TEST 4: Xử lý tuần tự nhiều bảng, một bản ghi lỗi không chặn bản ghi sau
   console.log('\n--- Test 4: Đồng bộ tuần tự posts → trips → expenses ---');
@@ -140,12 +139,13 @@ async function runTests() {
   // TEST 6: Nhãn thời gian tương đối
   console.log('\n--- Test 6: Nhãn thời gian tương đối ---');
   const now = 1_700_000_000_000;
-  assert(formatRelativeTime(now - 30_000, now) === 'Just now', 'Under 1 minute -> "Just now"');
-  assert(formatRelativeTime(now - 5 * 60_000, now) === '5m ago', '5 minutes -> "5m ago"');
-  assert(formatRelativeTime(now - 3 * 3_600_000, now) === '3h ago', '3 hours -> "3h ago"');
-  assert(formatRelativeTime(now - 2 * 86_400_000, now) === '2d ago', '2 days -> "2d ago"');
+  assert(formatRelativeTime(now - 30_000, now) === 'Vừa xong', 'Under 1 minute -> "Vừa xong"');
+  assert(formatRelativeTime(now - 5 * 60_000, now) === '5 phút trước', '5 minutes -> "5 phút trước"');
+  assert(formatRelativeTime(now - 3 * 3_600_000, now) === '3 giờ trước', '3 hours -> "3 giờ trước"');
+  assert(formatRelativeTime(now - 2 * 86_400_000, now) === '2 ngày trước', '2 days -> "2 ngày trước"');
 
   console.log('\n====================================================');
+  await testRecovery(assert);
   console.log(`🎉 TEST SUMMARY: ${passed}/${total} assertions passed!`);
   console.log('====================================================');
 
@@ -154,7 +154,124 @@ async function runTests() {
   }
 }
 
+// Run the production SQL and engine against a file. Replace native and cloud
+// dependencies only in this standalone test process.
+async function testRecovery(assert: (ok: boolean, label: string) => void) {
+  const dir = mkdtempSync(join(tmpdir(), 'sofaka-sync-'));
+  const path = join(dir, 'test.db');
+  let db = new DatabaseSync(path);
+  const base = '../src/data/datasources/';
+  const stub = (name: string, exports: object) => {
+    const filename = require.resolve(name);
+    require.cache[filename] = { filename, loaded: true, exports } as NodeModule;
+  };
+  try {
+    db.exec(CREATE_SYNC_QUEUE_TABLE);
+    type Params = (string | number)[];
+    stub(base + 'local/sqlite/database', { getDatabase: async () => ({
+      runAsync: async (sql: string, args: Params) => db.prepare(sql).run(...args),
+      getAllAsync: async (sql: string, args: Params) => db.prepare(sql).all(...args),
+      getFirstAsync: async (sql: string, args: Params) => db.prepare(sql).get(...args),
+    }) });
+    stub('../src/core/authStore', { useAuthStore: { getState: () => ({ user: { uid: 'user_lam_nguyen' } }) } });
+    stub('../src/core/firebase/firebaseConfig', { auth: { currentUser: { uid: 'user_lam_nguyen' } } });
+    stub(base + 'local/postImages', { discardCopy: async () => {} });
+    stub('@react-native-community/netinfo', {});
+    stub(base + 'remote/storage/PostImageStorage', { createPostImageStorage: () => ({
+      uploadPostImage: async () => 'https://example.com/uploaded.jpg',
+    }) });
+    const sent: TravelPost[] = [];
+    let fail = true;
+    stub(base + 'remote/firestore/PostRemoteDataSource', {
+      PostRemoteDataSource: class {
+        async upsertPost(post: TravelPost) {
+          sent.push(post);
+          if (fail) throw Error('Simulated failure');
+        }
+      },
+    });
+    const deleted: string[] = [];
+    stub(base + 'remote/firestore/TripRemoteDataSource', { TripRemoteDataSource: class {
+      async deleteTrip(id: string, uid: string) { deleted.push(id + '/' + uid); }
+    } });
+    stub(base + 'remote/firestore/ExpenseRemoteDataSource', { ExpenseRemoteDataSource: class {
+      async deleteExpense(id: string, tripId: string) { deleted.push(id + '/' + tripId); }
+    } });
+    stub(base + 'local/sqlite/PostLocalDataSource', {
+      PostLocalDataSource: class { async markSynced() {} },
+    });
+    const { SyncQueueLocalDataSource } = require(base + 'local/sqlite/SyncQueueLocalDataSource') as
+      typeof import('../src/data/datasources/local/sqlite/SyncQueueLocalDataSource');
+    const { SyncEngine } = require(base + 'sync/SyncEngine') as
+      typeof import('../src/data/datasources/sync/SyncEngine');
+    const queue = new SyncQueueLocalDataSource();
+    const original = await queue.enqueue('posts', 'INSERT', {
+      ...makePost('stable', 100, false), localImageUri: 'file:///photo.jpg',
+    });
+    const reject = async () => { throw Error('Simulated failure'); };
+    for (let i = 0; i < 5; i++) await drainSyncQueue(queue, reject);
+    db.close();
+    db = new DatabaseSync(path);
+    const restarted = new SyncQueueLocalDataSource();
+    const [paused] = await restarted.getPaused();
+    assert(paused?.id === original.id && paused.retryCount === 5 &&
+      paused.payloadJson === original.payloadJson, 'Mở lại SQLite giữ nguyên ID, ảnh và nội dung');
+    const next = await restarted.enqueue('posts', 'INSERT', makePost('next', 101));
+    assert((await restarted.getPending(1))[0]?.id === next.id, 'Lọc trước LIMIT');
+    let connect!: (state: { isConnected: boolean }) => void;
+    const engine = new SyncEngine(restarted, undefined, undefined, undefined, undefined, undefined, {
+      fetch: async () => ({ isConnected: false }),
+      addEventListener: listener => { connect = listener; return () => {}; },
+    });
+    const stop = engine.start();
+    await engine.retryPaused();
+    assert(!sent.length && (await restarted.getPaused())[0].retryCount === 5, 'Không gửi khi offline');
+    const automatic = new Promise<void>(resolve => engine.subscribe(() => resolve()));
+    fail = false;
+    connect({ isConnected: true });
+    const deadline = setTimeout(() => { throw Error('Automatic sync timed out'); }, 5000);
+    await automatic;
+    clearTimeout(deadline);
+    assert(sent.length === 1 && sent[0].id === 'next', 'Lần tự động thứ 6 chỉ gửi mục sau');
+    const counts = await engine.getCounts();
+    assert(counts.pausedCount === 1 && counts.pendingCount === 0, 'Đếm riêng mục tạm dừng');
+    fail = true;
+    const warn = console.warn;
+    try {
+      console.warn = () => {};
+      const failed = await engine.retryPaused();
+      assert(failed.failed === 1 && (await restarted.getPaused())[0]?.id === original.id,
+        'Thử lại thất bại giữ nguyên bản ghi');
+    } finally { console.warn = warn; }
+    await engine.syncNow();
+    assert(sent.length === 2, 'Không tự gửi lại mục vẫn đang lỗi');
+    fail = false;
+    const first = engine.retryPaused();
+    assert(engine.getStatus().isSyncing, 'Khóa ngay khi bắt đầu gửi');
+    await Promise.all([first, engine.retryPaused(), engine.syncNow()]);
+    assert(sent.length === 3 && sent[2].id === 'stable' && sent[2].imageUrl.endsWith('uploaded.jpg')
+      && !('localImageUri' in sent[2]), 'Nhấn đôi chỉ gửi một lần với ID cũ và URL ảnh từ xa');
+    assert(!engine.getStatus().isSyncing && (await restarted.getCounts()).pausedCount === 0 &&
+      await restarted.countPending() === 0, 'Thành công mới xóa và mở khóa');
+    await restarted.enqueue('expenses', 'DELETE', { id: 'bill', tripId: 'trip' });
+    await restarted.enqueue('trips', 'DELETE', { id: 'trip', creatorUid: 'owner' });
+    const outcome = await engine.syncNow();
+    assert(outcome.pushed === 2 && outcome.remaining === 0, 'Xóa thành công dọn sạch hàng đợi');
+    assert(deleted.join(',') === 'bill/trip,trip/owner', 'Gửi đúng lệnh xóa và đúng ID, không ghi lại bản cũ');
+    stop();
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true });
+  }
+}
+
 runTests().catch((error) => {
   console.error('❌ Test suite crashed:', error);
   process.exitCode = 1;
 });
+/// <reference types="node" />
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { CREATE_SYNC_QUEUE_TABLE } from '../src/data/datasources/local/sqlite/schema';
